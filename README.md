@@ -11,4 +11,6 @@ A treadmill running coach that runs entirely in the browser. Point your phone at
 - Long-run friendly: repeated cues back off, optional battery saver.
 - End-of-run report with cadence and hip-drop charts, plus a short summary to paste into Strava or Coros.
 
-Pose tracking uses MediaPipe Pose Landmarker. No video leaves the device.
+Pose tracking is powered by Google's free MediaPipe Pose Landmarker model, running in the browser. No video leaves the device.
+
+This is a training aid, not medical advice. Readings are estimates from a single camera. If you have pain, an injury or a health condition, see a doctor, physiotherapist or qualified running coach.

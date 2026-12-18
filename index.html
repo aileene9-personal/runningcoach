@@ -146,6 +146,10 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
   </aside>
 </main>
 
+<footer style="max-width:1280px;margin:0 auto;padding:0 20px 32px;color:var(--mute);font-size:13px;line-height:1.5">
+  <p style="margin:0 0 6px"><strong style="color:var(--ink)">About this coach.</strong> Pose tracking is powered by Google's free MediaPipe Pose Landmarker model, which runs inside your browser on this device. No video is recorded or uploaded.</p>
+  <p style="margin:0">This is a training aid, not medical advice. Its readings are estimates from a single camera and can be wrong. If you have pain, an injury or a health condition, see a doctor, physiotherapist or qualified running coach before changing how you run.</p>
+</footer>
 <script type="module">
 const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
