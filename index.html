@@ -408,7 +408,7 @@ function analyse(raw, t) {
     lostSince = lostSince || t; stance = null; acc = null;
     const msg = !feet.every(seen) ? "I can't see your feet. Move the camera back or tilt it down so your feet are in the picture." : "I can't see your hips and legs clearly. Move the camera back a little.";
     if (!clockStarted) { if (t - lostSince > 1500) setHint(!feet.every(seen) ? 'Feet out of view' : 'Hips and legs not clear'); } // before the run: small hint only, no talking
-    else if (t - lostSince > 3000 && !busy() && t - (lastCued.frame || -1e9) > 30000) { lastCued.frame = t; say(msg, { cls: 'tip' }); }
+    else if (t - lostSince > 6000 && !busy() && t - (lastCued.frame || -1e9) > 30000) { lastCued.frame = t; say(msg, { cls: 'tip' }); }
     return;
   }
   lostSince = 0; setHint('');
@@ -558,7 +558,7 @@ function coachTick(t) {
     if (!notRunningSaid && t - sessionStart > 45000 && trackPct > 0.5) { notRunningSaid = true; say("I'll start coaching once you're running at a steady pace.", {}); }
     return;
   }
-  if (t - runningSince < 20000) return;
+  if (t - runningSince < 15000) return;
   const A = assess(t - 15000, t);
   const focus = opt('optFocus');
   // 1) praise anything that improved after a cue
@@ -569,12 +569,12 @@ function coachTick(t) {
   const every = k => (cueCount[k] || 0) >= 3 ? 180000 : k === focus ? 45000 : 60000;
   for (const [k, v] of issues) if (t - (lastCued[k] || -1e9) > every(k)) { lastCued[k] = t; cueCount[k] = (cueCount[k] || 0) + 1; pendingPraise[k] = true; say(CUE[k](v), { cls: 'tip', key: k }); return; }
   // 3) your focus is looking good: say so now and then
-  if (focus && A[focus] && !A[focus].bad && t - lastFocusPraise > 120000) { lastFocusPraise = t; lastPositive = t; say(pick(FOCUS_OK[focus] || ['Looking good.']), { cls: 'good', key: focus }); return; }
+  if (focus && A[focus] && !A[focus].bad && t - lastFocusPraise > 70000) { lastFocusPraise = t; lastPositive = t; say(pick(FOCUS_OK[focus] || ['Looking good.']), { cls: 'good', key: focus }); return; }
   // 4) otherwise an occasional encouraging check-in
-  if (!issues.length && t - lastPositive >= 45000) {
+  if (!issues.length && t - lastPositive >= gap * 0.9) {
     lastPositive = t;
     const c = A.cadence && A.cadence.val;
-    say(pick([c ? `Great rhythm, cadence ${c}.` : 'Great rhythm.', "You're running beautifully. Stay relaxed.", 'Looking strong. Keep your breathing easy.', 'Form looks good. Shoulders loose, keep it up.']), { cls: 'good', key: 'general' });
+    say(pick([c ? `Great rhythm, cadence ${c}.` : 'Great rhythm.', "You're running beautifully. Stay relaxed.", 'Looking strong. Keep your breathing easy.', 'Form looks good. Shoulders loose, keep it up.', c ? `Cadence ${c}. Right where we want it.` : 'Nice and smooth.', 'Relaxed hands, easy breathing. Lovely.', 'Light and quick. Keep it rolling.']), { cls: 'good', key: 'general' });
   }
 }
 
@@ -769,12 +769,12 @@ function endRun() {
     if (dr.length >= 20) { const m = median(dr); stats.push([m.toFixed(1) + '°', 'typical hip drop']); (m > T.drop ? work : good).push(m > T.drop ? `Your hips dipped about ${m.toFixed(0)}° on each landing. Cue: run quick and light. Pair that with single-leg strength work (step-downs, side planks, clamshells), and practise holding form on strides when you're tired.` : 'Your hips stayed nice and level.'); }
     // hip drop over the run and side to side
     const ds = back.filter(s => s.drop != null);
-    if (ds.length >= 60) {
+    if (ds.length >= 60 && realDur >= 600000) {
       const third = realDur / 3, early = ds.filter(s => s.t < runStart + third).map(s => s.drop), late = ds.filter(s => s.t >= runStart + 2 * third).map(s => s.drop);
       if (early.length >= 20 && late.length >= 20) {
         const a = median(early), b = median(late); dropTrend = [a, b];
         if (b - a >= 1.5) { const gi = good.indexOf('Your hips stayed nice and level.'); if (gi >= 0) good.splice(gi, 1); } if (b - a >= 1.5) work.push(`Hip drop crept up late in the run, from about ${a.toFixed(1)}° to ${b.toFixed(1)}°. That's usually glute fatigue: on long runs, add a few 20-second strides in the last third with a quick, light cue, and keep up single-leg strength work.`);
-        else good.push(`Your hips held steady from start to finish (about ${a.toFixed(1)}° early, ${b.toFixed(1)}° late).`);
+        else { const gi = good.indexOf('Your hips stayed nice and level.'); if (gi >= 0) good.splice(gi, 1); } if (b - a < 1.5) good.push(`Your hips stayed level from start to finish (about ${a.toFixed(1)}° early, ${b.toFixed(1)}° late).`);
       }
       for (let m0 = runStart; m0 < now; m0 += 60000) { const v = ds.filter(s => s.t >= m0 && s.t < m0 + 60000).map(s => s.drop); if (v.length >= 20) dropMin.push({ t: m0 + 30000, v: median(v) }); }
     }
@@ -819,8 +819,8 @@ function endRun() {
       <div class="good"><h3>What went well</h3><ul>${good.length ? good.map(g => `<li>${esc(g)}</li>`).join('') : '<li>You showed up and ran. That counts.</li>'}</ul></div>
       <div class="bad"><h3>What to try next time</h3><ul>${work.length ? work.map(b => `<li>${esc(b)}</li>`).join('') : '<li>Nothing stood out. Lovely form.</li>'}</ul></div>
     </div>
-    ${cueSummary.length ? `<h3 style="margin:16px 0 6px">Cues during the run</h3><ul>${cueSummary.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
-    ${cueLog.length && cueLog.length <= 15 ? `<ul style="margin-top:6px">${cueLog.map(c => `<li>${mmss(c.at)} · ${esc(c.text)}</li>`).join('')}</ul>` : ''}
+    ${cueSummary.length && cueLog.length > 15 ? `<h3 style="margin:16px 0 6px">Cues during the run</h3><ul>${cueSummary.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
+    ${cueLog.length && cueLog.length <= 15 ? `<h3 style="margin:16px 0 6px">Cues during the run</h3><ul>${cueLog.map(c => `<li>${mmss(c.at)} · ${esc(c.text)}</li>`).join('')}</ul>` : ''}
     <div class="row" style="margin-top:16px"><button id="copy">Copy for Strava / Coros</button>${navigator.share ? '<button class="alt" id="share">Share</button>' : ''}<button class="alt" id="again">Close report</button><span class="mute" id="copied"></span></div>`;
   el.hidden = false; el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   $('again').addEventListener('click', () => { el.hidden = true; window.scrollTo({ top: 0 }); });
