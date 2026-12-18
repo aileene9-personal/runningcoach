@@ -99,7 +99,6 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <h2>Coaching</h2>
       <div class="grid2">
         <label>Camera position <select id="optView" data-save><option value="auto">Auto detect</option><option value="back" selected>Behind me</option><option value="side">Beside me</option></select></label>
-        <label>Camera <select id="optCam" data-save><option value="user">Front (selfie)</option><option value="environment" selected>Back (main)</option></select></label>
         <label>Target cadence <input type="number" id="optTarget" value="165" min="130" max="210" data-save></label>
         <label>Check in every <select id="optGap" data-save><option value="20">20 s</option><option value="25" selected>25 s</option><option value="30">30 s</option><option value="45">45 s</option></select></label>
         <label>Sensitivity <select id="optSens" data-save><option value="gentle">Gentle</option><option value="normal" selected>Normal</option></select></label>
@@ -702,9 +701,9 @@ async function start() {
     if (opt('optMetro')) { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); }
     status.textContent = 'Asking for camera…';
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('this browser does not allow camera access here');
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: opt('optCam'), width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
     fileMode = false; video.srcObject = stream; video.loop = false; await video.play();
-    $('stage').classList.toggle('mirror', opt('optCam') === 'user');
+    $('stage').classList.remove('mirror');
     await loadModel(status); begin();
   } catch (e) {
     status.textContent = 'Could not start: ' + (e && e.message ? e.message : e) + '. If the camera was blocked, allow it in the browser address bar.';
