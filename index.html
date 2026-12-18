@@ -39,7 +39,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 [hidden]{display:none!important}
 label{display:flex;gap:10px;align-items:center;min-height:36px}
 .grid2 label{flex-wrap:wrap}
-input[type=checkbox]{width:20px;height:20px;accent-color:var(--hi)}
+input[type=checkbox]{flex-shrink:0;width:20px;height:20px;accent-color:var(--hi)}
 input[type=number]{width:4.5em}
 select,input[type=number]{font:inherit;font-size:16px;min-height:40px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:0 8px}
 select{max-width:100%}
@@ -90,7 +90,7 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <h2>Live form <span class="tag" id="viewTag">view: –</span></h2>
       <div id="meters"></div>
       <div class="meter"><span>Tracking</span><div class="bar"><i id="mVis"></i></div><span id="vVis">–</span></div>
-      <div class="row" style="margin-top:8px"><button id="end">End run and get report</button><button class="alt" id="stop">Stop camera</button></div>
+      <div class="row" style="margin-top:8px"><button class="alt" id="pause" disabled>Pause</button><button id="end">End run and get report</button><button class="alt" id="stop">Stop camera</button></div>
     </div>
     <div class="card">
       <h2>Coaching</h2>
@@ -105,6 +105,8 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <label><input type="checkbox" id="optVoice" checked data-save> Speak cues out loud</label>
       <label><input type="checkbox" id="optShow" checked data-save> Also show cues on screen</label>
       <label><input type="checkbox" id="optMetro" data-save> Soft metronome at target cadence (pauses while I talk)</label>
+      <label><input type="checkbox" id="optCmd" data-save> Voice commands: "coach pause", "coach resume", "coach how am I doing", "coach finish" (uses the microphone)</label>
+      <p class="mute" id="cmdStatus" hidden></p>
       <div class="row"><button class="alt" id="test">Test voice</button></div>
     </div>
     <div class="card">
@@ -180,7 +182,7 @@ function pump() {
   if (now < quietUntil) { setTimeout(pump, quietUntil - now + 10); return; }
   const it = Q.shift(); talking = true;
   showCue(it.text, it.cls);
-  if (running) { cueLog.push({ at: clock() - runStart, text: it.text }); renderCues(); }
+  if (running) { cueLog.push({ at: elapsed(clock()), text: it.text }); renderCues(); }
   const words = it.text.split(/\s+/).length;
   const synth = 'speechSynthesis' in window && opt('optVoice');
   if (!synth) { talkTimer = setTimeout(done, 1500 + words * 300); return; }
@@ -249,9 +251,12 @@ function buildPhases() {
   } else if (opt('optDur') > 0) phases.push({ name: 'Steady run', kind: 'steady', dur: opt('optDur') * 60000 });
 }
 function phaseAt(el) { let t = 0; for (let i = 0; i < phases.length; i++) { if (el < t + phases[i].dur) return { i, left: t + phases[i].dur - el }; t += phases[i].dur; } return { i: phases.length, left: 0 }; }
+function elapsed(now) { return clockStarted ? Math.max(0, now - runStart - pausedTotal - (paused ? now - pausedAt : 0)) : 0; }
 function workoutTick(now) {
-  const el = now - runStart;
+  const el = elapsed(now);
   $('clock').firstChild.nodeValue = mmss(el);
+  if (!clockStarted) { $('phase').textContent = 'Starts when you start running'; return; }
+  if (paused) { $('phase').textContent = 'Paused'; return; }
   if (!phases.length) {
     $('phase').textContent = 'Steady run';
     const every = opt('optCheck') * 60000;
@@ -287,6 +292,7 @@ function workoutTick(now) {
 
 // ---------- pose analysis ----------
 let landmarker = null, stream = null, running = false, lastVideoTime = -1, runStart = 0, fileMode = false;
+let sessionStart = 0, clockStarted = false, paused = false, pausedAt = 0, pausedTotal = 0;
 let sm = null, torsoE = 0, ratioE = null, view = 'angled', tiltBase = null, sideEma = 0, dirE = 0;
 let frames = [], steps = [], cadSeries = [], leanBuf = [], gazeBuf = [], leanAll = [], gazeAll = [];
 let upper = true, legsOnlySince = 0, legsOnlySaid = false;
@@ -343,7 +349,10 @@ function computeCadence(t) {
   const bounce = a && share(w, f => f.upper) > 0.8 ? a.amp : null; // only trust bounce with a full-body scale
   const ok = cad && cad >= 130 && cad <= 230 && (bounce == null || bounce > 0.04);
   cadSeries.push({ t, cad: ok ? cad : null, conf: ok ? conf : 'none', bounce: ok ? bounce : null, view });
-  if (ok) { if (!isRunning) { isRunning = true; runningSince = t; nextSlot = Math.max(nextSlot, t + 20000); } }
+  if (ok) {
+    if (!isRunning) { isRunning = true; runningSince = t; nextSlot = Math.max(nextSlot, t + 20000); }
+    if (!clockStarted) { clockStarted = true; runStart = t - 5000; pausedTotal = 0; say(phases.length ? "I see you running. Workout clock started." : "I see you running. Clock started. Nice and relaxed to begin.", { priority: true }); lastPriority = t; }
+  }
   else if (isRunning && !cadSeries.slice(-6).some(c => c.cad)) isRunning = false;
   $('big').firstChild.nodeValue = ok ? Math.round(cad) : '–';
 }
@@ -486,9 +495,9 @@ function assess(from, to, viewFilter) {
     if (gz.length >= 60) { const m = median(gz); out.gaze = { bad: m > T.gaze, val: m, sev: 0.45 }; }
   }
   // late-run fade: cadence slipping well below where it settled early on (steady runs only)
-  if (!phases.length || phases.every(p => p.kind === 'steady')) {
+  if (clockStarted && (!phases.length || phases.every(p => p.kind === 'steady'))) {
     const base = cadSeries.filter(c => c.cad && c.conf === 'high' && c.t > runStart + 60000 && c.t < runStart + 300000).map(c => c.cad);
-    if (to - runStart > 600000 && base.length >= 60 && out.cadence) { const d = median(base) - out.cadence.val; out.fade = { bad: d > T.fade, val: d, sev: 0.9 }; }
+    if (elapsed(to) > 600000 && base.length >= 60 && out.cadence) { const d = median(base) - out.cadence.val; out.fade = { bad: d > T.fade, val: d, sev: 0.9 }; }
   }
   return out;
 }
@@ -521,7 +530,7 @@ function coachTick(t) {
   const gap = opt('optGap') * 1000; nextSlot = t + gap;
   if (busy() || t - lastPriority < 8000) return;
   if (!isRunning) {
-    if (!notRunningSaid && t - runStart > 45000 && trackPct > 0.5) { notRunningSaid = true; say("I'll start coaching once you're running at a steady pace.", {}); }
+    if (!notRunningSaid && t - sessionStart > 45000 && trackPct > 0.5) { notRunningSaid = true; say("I'll start coaching once you're running at a steady pace.", {}); }
     return;
   }
   if (t - runningSince < 20000) return;
@@ -613,9 +622,9 @@ function loop() {
     const res = landmarker.detectForVideo(video, now);
     const lm = res.landmarks && res.landmarks[0];
     draw(lm);
-    if (lm) analyse(lm, now); else { trackPct = 0; $('mVis').style.width = '0%'; $('vVis').textContent = '0%'; }
+    if (paused) {} else if (lm) analyse(lm, now); else { trackPct = 0; $('mVis').style.width = '0%'; $('vVis').textContent = '0%'; }
   }
-  workoutTick(now); coachTick(now); metronome(now);
+  workoutTick(now); if (!paused) { coachTick(now); metronome(now); }
   if (fileMode && video.ended) { endRun(); return; }
   requestAnimationFrame(loop);
 }
@@ -637,10 +646,11 @@ async function loadModel(status) {
 function begin() {
   $('stage').style.setProperty('--ar', video.videoWidth + '/' + video.videoHeight);
   $('splash').style.display = 'none';
-  resetRun(); running = true; runStart = performance.now(); nextSlot = runStart + 30000; nextBeat = 0;
+  resetRun(); running = true; sessionStart = runStart = performance.now(); nextSlot = runStart + 30000; nextBeat = 0;
+  clockStarted = false; paused = false; pausedTotal = 0; $('pause').disabled = false; $('pause').textContent = 'Pause'; startListening();
   if (audio && audio.state === 'suspended') audio.resume();
   keepAwake(); loop();
-  say(phases.length ? 'Ready when you are.' : "Ready when you are. Start running and I'll check in about every " + opt('optGap') + ' seconds.', { priority: true });
+  say("Ready when you are. The clock starts when you start running" + (phases.length ? '.' : ", and I'll check in about every " + opt('optGap') + ' seconds.'), { priority: true });
 }
 async function start() {
   const status = $('status');
@@ -669,6 +679,7 @@ async function startFile(f) {
 }
 function stop() {
   running = false; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.pause();
+  $('pause').disabled = true; stopListening();
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   $('splash').style.display = ''; $('status').textContent = 'Camera stopped.'; ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
@@ -678,16 +689,16 @@ const FOCUS = [[/cadence/i, 'a slightly quicker cadence'], [/bounced/, 'less bou
 const focusOf = t => (FOCUS.find(([r]) => r.test(t)) || [0, 'the first item below'])[1];
 function runCadence(from) { const c = cadSeries.filter(c => c.t >= from && c.cad && c.conf !== 'none').map(c => c.cad); return c.length >= 5 ? Math.round(median(c)) : null; }
 function endRun() {
-  const now = clock(), dur = now - runStart, target = opt('optTarget'), T = TH[opt('optSens')];
+  const now = clock(), dur = elapsed(now), realDur = Math.max(1, now - runStart), target = opt('optTarget'), T = TH[opt('optSens')];
   const C = cadSeries.filter(c => c.cad);
   const el = $('report');
-  if (C.length < 10) { say("I didn't see enough running to make a report yet.", { priority: true }); if (fileMode) stop(); return; }
+  if (!clockStarted || C.length < 10) { say("I didn't see enough running to make a report yet.", { priority: true }); if (fileMode) stop(); return; }
   stop();
   const cads = C.map(c => c.cad), avgCad = Math.round(median(cads)), atT = Math.round(100 * share(cads, c => c >= target - 1));
   const good = [], work = [], stats = [[mmss(dur), 'total time'], [avgCad, 'typical cadence (steps/min)'], [atT + '%', `of running time at ${target}+`]];
   if (atT >= 70) good.push(`Cadence was at or above ${target} for ${atT}% of your running. Great rhythm.`);
   else work.push(`Cadence reached ${target}+ for ${atT}% of your running (typical ${avgCad}). Aim to bump it 5 to 8% with quick, light feet. Rehearse with the metronome on easy runs or short strides.`);
-  const half = runStart + dur / 2, c1 = C.filter(c => c.t < half).map(c => c.cad), c2 = C.filter(c => c.t >= half).map(c => c.cad);
+  const half = runStart + realDur / 2, c1 = C.filter(c => c.t < half).map(c => c.cad), c2 = C.filter(c => c.t >= half).map(c => c.cad);
   if (c1.length > 20 && c2.length > 20) { const d = median(c2) - median(c1); if (d < -4) work.push(`Cadence dropped by about ${Math.round(-d)} in the second half. That's a common fatigue sign. When you tire, drive your elbows back and let your legs follow. Late-run pickups or hill strides build this.`); else good.push('You held your cadence steady from start to finish.'); }
   const bs = C.map(c => c.bounce).filter(b => b != null);
   if (bs.length >= 10) { const b = median(bs); stats.push([Math.round(b * 100) + '%', 'bounce (up and down, % of torso)']); if (b > T.bounce) work.push('You bounced a bit more than ideal. Run like the ground is hot: quick, quiet feet. Rehearse with warm-up drills and a few late-run pickups.'); else good.push('Nice smooth running, with very little wasted bounce.'); }
@@ -712,7 +723,7 @@ function endRun() {
   // cadence chart
   const W = 600, H = 160, t0 = runStart, pts = [];
   const lo = Math.min(target - 15, ...cads) - 2, hi = Math.max(target + 15, ...cads) + 2;
-  const X = t => 30 + (t - t0) / dur * (W - 40), Y = c => H - 20 - (c - lo) / (hi - lo) * (H - 30);
+  const X = t => 30 + Math.max(0, t - t0) / realDur * (W - 40), Y = c => H - 20 - (c - lo) / (hi - lo) * (H - 30);
   for (let i = 0; i < C.length; i += 3) { const seg = C.slice(i, i + 3); pts.push(X(avg(seg.map(s => s.t))).toFixed(1) + ',' + Y(avg(seg.map(s => s.cad))).toFixed(1)); }
   const chart = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cadence over time">
     <line x1="30" x2="${W - 10}" y1="${Y(target)}" y2="${Y(target)}" stroke="#7ddc8a" stroke-dasharray="6 6"/>
@@ -740,6 +751,56 @@ function endRun() {
   say(`Run complete. Typical cadence ${avgCad}. ` + (work.length ? 'Your report has one or two things to try next time. ' : '') + 'Great work today.', { priority: true, cls: 'good' });
 }
 
+function togglePause() {
+  if (!running) return;
+  const now = clock();
+  if (!paused) { paused = true; pausedAt = now; if (fileMode) video.pause(); $('pause').textContent = 'Resume'; say('Paused. Say coach resume, or tap Resume, when you are ready.', { priority: true }); }
+  else {
+    paused = false; pausedTotal += now - pausedAt; if (fileMode) video.play();
+    $('pause').textContent = 'Pause'; nextSlot = now + 20000; lastPriority = now;
+    say(clockStarted ? 'Welcome back. Clock is running again.' : 'Resumed.', { priority: true });
+  }
+}
+function status() {
+  const c = runCadence(clock() - 30000), el = elapsed(clock()), m = Math.floor(el / 60000), s2 = Math.round(el / 1000) % 60;
+  const ph = phases.length && clockStarted ? phaseAt(el) : null;
+  let txt = clockStarted ? `${m} minute${m === 1 ? '' : 's'} ${s2} seconds.` : 'The clock starts when you start running.';
+  if (ph && ph.i < phases.length) txt += ` ${phases[ph.i].name}, ${Math.ceil(ph.left / 1000)} seconds left.`;
+  if (c) txt += ` Cadence ${c}.`;
+  say(txt + (c && c >= opt('optTarget') - 2 ? ' Looking great.' : ''), { priority: true });
+}
+
+// ---------- voice commands (browser speech recognition, opt-in) ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false;
+function cmdStatus(t) { const el = $('cmdStatus'); el.hidden = !t; el.textContent = t || ''; }
+function startListening() {
+  if (!opt('optCmd') || !running) return;
+  if (!SR) { cmdStatus('Voice commands are not supported in this browser. Try Safari on iPhone or Chrome.'); return; }
+  if (!rec) {
+    rec = new SR(); rec.continuous = true; rec.interimResults = false; rec.lang = 'en-US';
+    rec.onresult = e => {
+      for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) handleCommand(e.results[i][0].transcript);
+    };
+    rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { listening = false; cmdStatus('Microphone was blocked, so voice commands are off. Allow the microphone in the address bar to use them.'); } };
+    rec.onend = () => { if (listening && running) setTimeout(() => { try { rec.start(); } catch {} }, 300); };
+  }
+  listening = true; cmdStatus('Listening for "coach pause", "coach resume", "coach how am I doing" and "coach finish".');
+  try { rec.start(); } catch {}
+}
+function stopListening() { listening = false; if (rec) try { rec.stop(); } catch {} if (!opt('optCmd')) cmdStatus(''); }
+function handleCommand(raw) {
+  // ignore anything heard while the coach itself is talking, so it can't trigger itself
+  if (talking || clock() < quietUntil) return;
+  const t = raw.toLowerCase();
+  if (!/\b(coach|couch|coast)\b/.test(t)) return;
+  if (/\b(pause|stop|wait|hold)\b/.test(t)) { if (!paused) togglePause(); }
+  else if (/\b(resume|continue|go|start|unpause)\b/.test(t)) { if (paused) togglePause(); }
+  else if (/\b(finish|end|done|report)\b/.test(t)) endRun();
+  else if (/how am i|how'?s it|status|time|cadence/.test(t)) status();
+}
+$('optCmd').addEventListener('change', () => { if (opt('optCmd')) startListening(); else stopListening(); });
+$('pause').addEventListener('click', togglePause);
 $('start').addEventListener('click', start);
 $('fileBtn').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', e => { if (e.target.files[0]) startFile(e.target.files[0]); });
@@ -748,7 +809,7 @@ $('end').addEventListener('click', () => { if (running) endRun(); });
 $('test').addEventListener('click', () => { if ('speechSynthesis' in window) speechSynthesis.cancel(); Q.length = 0; done(); talking = false; quietUntil = 0; say("Hi, I'm your running coach. Nice and easy, you're doing great.", { priority: true, cls: 'good' }); });
 syncUI(); updateView(); renderChecks();
 // hooks for automated testing only
-window.__rc = { analyse, done, setClock: f => { clock = f; }, computeCadence, assess, coachTick, get steps() { return steps; }, get cadSeries() { return cadSeries; }, get view() { return view; }, get cueLog() { return cueLog; }, reset: t => { resetRun(); running = true; runStart = t; nextSlot = t + 30000; }, endRun, setVideo: (w, h) => Object.defineProperty(video, 'videoWidth', { value: w, configurable: true }) && Object.defineProperty(video, 'videoHeight', { value: h, configurable: true }) };
+window.__rc = { analyse, done, setClock: f => { clock = f; }, computeCadence, assess, coachTick, get steps() { return steps; }, get cadSeries() { return cadSeries; }, get view() { return view; }, get cueLog() { return cueLog; }, reset: t => { resetRun(); running = true; sessionStart = runStart = t; clockStarted = false; paused = false; pausedTotal = 0; nextSlot = t + 30000; }, pause: () => togglePause(), get clock() { return elapsed(clock()); }, endRun, setVideo: (w, h) => Object.defineProperty(video, 'videoWidth', { value: w, configurable: true }) && Object.defineProperty(video, 'videoHeight', { value: h, configurable: true }) };
 </script>
 </body>
 </html>
