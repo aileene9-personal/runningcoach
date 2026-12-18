@@ -317,6 +317,23 @@ let lastSmT = 0, sessionRan = false, upper = true, legsOnlySince = 0, legsOnlySa
 let stance = null, stepStart = 0, acc = null, lastFrameT = 0, lastCadT = 0, lostSince = 0, trackPct = 0;
 let isRunning = false, runningSince = 0, notRunningSaid = false, lastPriority = 0, nextSlot = 0;
 const lastCued = {}, pendingPraise = {}, cueCount = {}; let lastPositive = 0, lastFocusPraise = 0, lastDetect = 0;
+let generalCount = 0;
+const REMIND = [
+  'Breathe low and easy. Let your shoulders drop.',
+  'Relax your jaw and hands. Easy breathing.',
+  'Quick, light steps keep your feet landing under your hips.',
+  'Holding this cadence keeps your stride compact. Nice work.',
+  'Breathe out long and slow. Stay relaxed.',
+  'Soft knees, quiet feet. Lovely.'
+];
+const REMIND_LATE = [
+  'As you tire, keep the cadence up. It stops your stride from reaching out in front.',
+  'Feeling it? Shorten your stride a touch and keep your feet quick. It saves energy.',
+  'Late in the run, quick feet beat long strides. Stay light.',
+  "Relax your shoulders and breathe out fully. You've got plenty left.",
+  'Hold this rhythm. Shorter, quicker steps carry you home.',
+  'Stay tall as you tire. Hips high, quick light feet.'
+];
 const FOCUS_OK = {
   drop: ['Hips nice and level. Lovely.', 'Hips are steady. Keep that up.', 'Level hips, quick light feet. Perfect.', 'Your hips look strong and level.'],
   cadence: ['Cadence is right on target. Lovely rhythm.', 'Quick, light feet. Exactly right.'],
@@ -335,7 +352,7 @@ function resetTracking() {
 // run-session state: reset each time a run starts
 function resetRun() {
   sessionRan = false; steps = []; cadSeries = cadSeries.slice(-8); leanAll = []; gazeAll = []; notRunningSaid = false; lastPositive = 0; legsOnlySaid = false;
-  for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k]; for (const k in cueCount) delete cueCount[k]; lastFocusPraise = 0;
+  for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k]; for (const k in cueCount) delete cueCount[k]; lastFocusPraise = 0; generalCount = 0;
   cueLog.length = 0; renderCues(); quietUntil = 0; phaseIdx = -1; warned = -1; lastTimeCheck = 0; buildPhases();
   $('report').hidden = true;
 }
@@ -590,7 +607,14 @@ function coachTick(t) {
   if (!issues.length && t - lastPositive >= gap * 0.9) {
     lastPositive = t;
     const c = A.cadence && A.cadence.val;
-    say(pick([c ? `Great rhythm, cadence ${c}.` : 'Great rhythm.', "You're running beautifully. Stay relaxed.", 'Looking strong. Keep your breathing easy.', 'Form looks good. Shoulders loose, keep it up.', c ? `Cadence ${c}. Right where we want it.` : 'Nice and smooth.', 'Relaxed hands, easy breathing. Lovely.', 'Light and quick. Keep it rolling.']), { cls: 'good', key: 'general' });
+    // alternate praise with helpful reminders; later in the run, reminders turn to holding form as fatigue builds
+    const el = elapsed(t), total = phases.reduce((x, p) => x + p.dur, 0);
+    const late = el > 20 * 60000 || (total > 0 && el > total * 0.75);
+    generalCount++;
+    const text = generalCount % 2
+      ? pick([c ? `Great rhythm, cadence ${c}.` : 'Great rhythm.', "You're running beautifully. Stay relaxed.", 'Looking strong. Keep your breathing easy.', 'Form looks good. Shoulders loose, keep it up.', c ? `Cadence ${c}. Right where we want it.` : 'Nice and smooth.', 'Light and quick. Keep it rolling.'])
+      : late ? pick(REMIND_LATE) : pick(REMIND);
+    say(text, { cls: 'good', key: 'general' });
   }
 }
 
