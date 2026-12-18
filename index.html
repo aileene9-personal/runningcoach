@@ -98,16 +98,18 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
     <div class="card">
       <h2>Coaching</h2>
       <div class="grid2">
-        <label>Camera position <select id="optView" data-save><option value="auto" selected>Auto detect</option><option value="back">Behind me</option><option value="side">Beside me</option></select></label>
+        <label>Camera position <select id="optView" data-save><option value="auto">Auto detect</option><option value="back" selected>Behind me</option><option value="side">Beside me</option></select></label>
         <label>Camera <select id="optCam" data-save><option value="user">Front (selfie)</option><option value="environment" selected>Back (main)</option></select></label>
         <label>Target cadence <input type="number" id="optTarget" value="165" min="130" max="210" data-save></label>
         <label>Check in every <select id="optGap" data-save><option value="20">20 s</option><option value="25" selected>25 s</option><option value="30">30 s</option><option value="45">45 s</option></select></label>
         <label>Sensitivity <select id="optSens" data-save><option value="gentle">Gentle</option><option value="normal" selected>Normal</option></select></label>
+        <label>Main focus <select id="optFocus" data-save><option value="">None</option><option value="drop" selected>Hip drop</option><option value="cadence">Cadence</option><option value="cross">Feet crossing</option><option value="arm">Arm swing</option><option value="over">Overstriding (side view)</option><option value="lean">Posture (side view)</option></select></label>
         <label>Voice <select id="optVoiceName" data-save><option value="">Default</option></select></label>
       </div>
       <label><input type="checkbox" id="optVoice" checked data-save> Speak cues out loud</label>
       <label><input type="checkbox" id="optShow" checked data-save> Also show cues on screen</label>
       <label><input type="checkbox" id="optMetro" data-save> Soft metronome at target cadence (pauses while I talk)</label>
+      <label><input type="checkbox" id="optSaver" data-save> Battery saver for long runs (tracks at about half speed)</label>
       <label><input type="checkbox" id="optAuto" checked data-save> Start the run automatically when I start running</label>
       <label><input type="checkbox" id="optCmd" data-save> Voice commands: "coach start", "coach pause", "coach resume", "coach how am I doing", "coach finish" (uses the microphone)</label>
       <p class="mute" id="cmdStatus" hidden></p>
@@ -151,7 +153,9 @@ const median = a => { if (!a.length) return NaN; const s = [...a].sort((x, y) =>
 const avg = a => a.reduce((x, y) => x + y, 0) / (a.length || 1);
 const share = (a, f) => a.length ? a.filter(f).length / a.length : 0;
 const mmss = ms => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
-const pick = a => a[Math.floor(Math.random() * a.length)];
+// rotate through phrasings so the same words don't repeat back to back
+const pickIdx = new Map();
+const pick = a => { const k = a.join('|'); const i = pickIdx.has(k) ? pickIdx.get(k) + 1 : Math.floor(Math.random() * a.length); pickIdx.set(k, i); return a[i % a.length]; };
 
 // ---------- settings ----------
 const saved = JSON.parse(localStorage.getItem('runcoach') || '{}');
@@ -175,8 +179,8 @@ const TH = {
 let clock = () => performance.now();
 const Q = []; let talking = false, quietUntil = 0, talkTimer = 0;
 const cueLog = [];
-function say(text, { priority = false, cls = 'info' } = {}) {
-  const item = { text, cls };
+function say(text, { priority = false, cls = 'info', key = '' } = {}) {
+  const item = { text, cls, key };
   if (priority) Q.unshift(item); else { if (Q.length >= 2) return; Q.push(item); }
   pump();
 }
@@ -186,7 +190,7 @@ function pump() {
   if (now < quietUntil) { setTimeout(pump, quietUntil - now + 10); return; }
   const it = Q.shift(); talking = true;
   showCue(it.text, it.cls);
-  if (running && clockStarted) { cueLog.push({ at: elapsed(clock()), text: it.text }); renderCues(); }
+  if (running && clockStarted) { cueLog.push({ at: elapsed(clock()), text: it.text, key: it.key, cls: it.cls }); renderCues(); }
   const words = it.text.split(/\s+/).length;
   const synth = 'speechSynthesis' in window && opt('optVoice');
   if (!synth) { talkTimer = setTimeout(done, 1500 + words * 300); return; }
@@ -300,10 +304,18 @@ let landmarker = null, stream = null, running = false, lastVideoTime = -1, runSt
 let sessionStart = 0, autoArmed = true, clockStarted = false, paused = false, pausedAt = 0, pausedTotal = 0;
 let sm = null, torsoE = 0, ratioE = null, view = 'angled', tiltBase = null, sideEma = 0, dirE = 0;
 let frames = [], steps = [], cadSeries = [], leanBuf = [], gazeBuf = [], leanAll = [], gazeAll = [];
-let upper = true, legsOnlySince = 0, legsOnlySaid = false;
+let lastSmT = 0, upper = true, legsOnlySince = 0, legsOnlySaid = false;
 let stance = null, stepStart = 0, acc = null, lastFrameT = 0, lastCadT = 0, lostSince = 0, trackPct = 0;
 let isRunning = false, runningSince = 0, notRunningSaid = false, lastPriority = 0, nextSlot = 0;
-const lastCued = {}, pendingPraise = {}; let lastPositive = 0;
+const lastCued = {}, pendingPraise = {}, cueCount = {}; let lastPositive = 0, lastFocusPraise = 0, lastDetect = 0;
+const FOCUS_OK = {
+  drop: ['Hips nice and level. Lovely.', 'Hips are steady. Keep that up.', 'Level hips, quick light feet. Perfect.', 'Your hips look strong and level.'],
+  cadence: ['Cadence is right on target. Lovely rhythm.', 'Quick, light feet. Exactly right.'],
+  cross: ['Feet landing nicely under your hips.', 'Good line, feet right under you.'],
+  arm: ['Arms swinging nice and straight.', 'Relaxed shoulders, elbows back. Great.'],
+  over: ['Landing right under you. Lovely.', 'Nice, feet landing under your hips.'],
+  lean: ['Tall posture, leaning from the ankles. Great.', 'Lovely tall running.']
+};
 
 // camera/tracking state: reset when the camera starts
 function resetTracking() {
@@ -314,7 +326,7 @@ function resetTracking() {
 // run-session state: reset each time a run starts
 function resetRun() {
   steps = []; cadSeries = cadSeries.slice(-8); leanAll = []; gazeAll = []; notRunningSaid = false; lastPositive = 0; legsOnlySaid = false;
-  for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k];
+  for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k]; for (const k in cueCount) delete cueCount[k]; lastFocusPraise = 0;
   cueLog.length = 0; renderCues(); quietUntil = 0; phaseIdx = -1; warned = -1; lastTimeCheck = 0; buildPhases();
   $('report').hidden = true;
 }
@@ -381,7 +393,9 @@ function analyse(raw, t) {
   const cur = raw.map(p => ({ x: p.x * ar, y: p.y, v: p.visibility ?? 0 }));
   if (t - lastFrameT > 400) { sm = null; stance = null; acc = null; }
   lastFrameT = t;
-  sm = sm ? sm.map((p, i) => ({ x: p.x + 0.6 * (cur[i].x - p.x), y: p.y + 0.6 * (cur[i].y - p.y), v: p.v + 0.3 * (cur[i].v - p.v) })) : cur;
+  // same smoothing per second whatever the frame rate (battery saver halves it)
+  const al = 1 - Math.pow(0.4, Math.min(3, (t - (lastSmT || t - 33)) / 33)); lastSmT = t;
+  sm = sm ? sm.map((p, i) => ({ x: p.x + al * (cur[i].x - p.x), y: p.y + al * (cur[i].y - p.y), v: p.v + 0.3 * (cur[i].v - p.v) })) : cur;
   const P = sm;
   // a point counts only if the model is confident AND it is inside the picture
   const seen = i => P[i].v > 0.5 && P[i].y > 0.01 && P[i].y < 0.99;
@@ -463,7 +477,7 @@ function accumulate(P, near, dir) {
   }
 }
 function finalizeStep(t, d) {
-  const s = { t, dur: d, view: acc.view, running: isRunning };
+  const s = { t, dur: d, view: acc.view, running: isRunning, foot: stance };
   if (acc.view === 'back') {
     if (acc.cross.length >= 2) s.cross = median(acc.cross);
     if (acc.drop > -99) s.drop = acc.drop;
@@ -514,7 +528,7 @@ const CUE = {
   cadence: v => pick([`Cadence is ${v.val}. Quick, light feet, toward ${opt('optTarget')}.`, `You're at ${v.val} steps a minute. Shorten your stride a touch and let your feet turn over a little faster.`]),
   bounce: () => pick(['Run like the ground is hot. Quick, quiet feet.', 'Stay low and smooth. Let your energy go forward, not up.']),
   cross: () => pick(["Let your feet land a little wider, as if you're running on two lines.", 'Keep each foot landing under its own hip.']),
-  drop: () => pick(['Run quick and light, and keep your hips level.', 'Run tall through your hips. Gently squeeze your glutes as each foot lands.']),
+  drop: () => pick(['Run quick and light, and keep your hips level.', 'Run tall through your hips. Gently squeeze your glutes as each foot lands.', 'Stay level through your hips. Think tall and light.', "Keep your pelvis level, like a full bowl of water you don't want to spill.", 'Quick, light steps. Let your glutes hold your hips steady.']),
   arm: () => pick(['Let your arms swing forward and back, not across your body.', 'Relax your shoulders and drive your elbows straight back.']),
   fade: () => pick(['Drive your elbows back and let your legs follow. Relax your shoulders.', 'Feeling it? Quick, light feet. Elbows back, shoulders loose.']),
   gaze: () => pick(['Eyes up. Pick a point on the horizon.', 'Lift your gaze and let your neck relax.']),
@@ -544,16 +558,21 @@ function coachTick(t) {
   }
   if (t - runningSince < 20000) return;
   const A = assess(t - 15000, t);
+  const focus = opt('optFocus');
   // 1) praise anything that improved after a cue
-  for (const k in pendingPraise) if (A[k] && !A[k].bad && t - lastCued[k] > gap * 0.9) { delete pendingPraise[k]; say(PRAISE[k](A[k]), { cls: 'good' }); lastPositive = t; return; }
-  // 2) the most important fix that hasn't been mentioned in the last minute
-  const issues = Object.entries(A).filter(([k, v]) => v.bad).sort((a, b) => (b[0] === 'cadence') - (a[0] === 'cadence') || b[1].sev - a[1].sev);
-  for (const [k, v] of issues) if (t - (lastCued[k] || -1e9) > 60000) { lastCued[k] = t; pendingPraise[k] = true; say(CUE[k](v), { cls: 'tip' }); return; }
-  // 3) otherwise an occasional encouraging check-in
+  for (const k in pendingPraise) if (A[k] && !A[k].bad && t - lastCued[k] > gap * 0.9) { delete pendingPraise[k]; cueCount[k] = 0; say(PRAISE[k](A[k]), { cls: 'good', key: k }); lastPositive = t; if (k === focus) lastFocusPraise = t; return; }
+  // 2) the most important fix: your main focus first, then cadence, then whatever is furthest off.
+  //    Repeat a fix at most every minute (45 s for your focus); after 3 tries without change, back off to every 3 minutes
+  const issues = Object.entries(A).filter(([k, v]) => v.bad).sort((a, b) => (b[0] === focus) - (a[0] === focus) || (b[0] === 'cadence') - (a[0] === 'cadence') || b[1].sev - a[1].sev);
+  const every = k => (cueCount[k] || 0) >= 3 ? 180000 : k === focus ? 45000 : 60000;
+  for (const [k, v] of issues) if (t - (lastCued[k] || -1e9) > every(k)) { lastCued[k] = t; cueCount[k] = (cueCount[k] || 0) + 1; pendingPraise[k] = true; say(CUE[k](v), { cls: 'tip', key: k }); return; }
+  // 3) your focus is looking good: say so now and then
+  if (focus && A[focus] && !A[focus].bad && t - lastFocusPraise > 120000) { lastFocusPraise = t; lastPositive = t; say(pick(FOCUS_OK[focus] || ['Looking good.']), { cls: 'good', key: focus }); return; }
+  // 4) otherwise an occasional encouraging check-in
   if (!issues.length && t - lastPositive >= 45000) {
     lastPositive = t;
     const c = A.cadence && A.cadence.val;
-    say(pick([c ? `Great rhythm, cadence ${c}.` : 'Great rhythm.', "You're running beautifully. Stay relaxed.", 'Looking strong. Keep your breathing easy.', 'Form looks good. Shoulders loose, keep it up.']), { cls: 'good' });
+    say(pick([c ? `Great rhythm, cadence ${c}.` : 'Great rhythm.', "You're running beautifully. Stay relaxed.", 'Looking strong. Keep your breathing easy.', 'Form looks good. Shoulders loose, keep it up.']), { cls: 'good', key: 'general' });
   }
 }
 
@@ -625,8 +644,8 @@ function draw(lm) {
 function loop() {
   if (!running) return;
   const now = performance.now();
-  if (video.currentTime !== lastVideoTime && video.videoWidth) {
-    lastVideoTime = video.currentTime;
+  if (video.currentTime !== lastVideoTime && video.videoWidth && !(opt('optSaver') && !fileMode && now - lastDetect < 62)) {
+    lastVideoTime = video.currentTime; lastDetect = now;
     if (canvas.width !== video.videoWidth) { canvas.width = video.videoWidth; canvas.height = video.videoHeight; }
     const res = landmarker.detectForVideo(video, now);
     const lm = res.landmarks && res.landmarks[0];
@@ -709,7 +728,7 @@ function stop() {
 }
 
 // ---------- report ----------
-const FOCUS = [[/cadence/i, 'a slightly quicker cadence'], [/bounced/, 'less bounce'], [/hips dipped/, 'level hips'], [/midline/, 'feet landing under your hips'], [/arms swung/, 'a straight arm swing'], [/out in front/, 'landing under your body'], [/knee drive/, 'a bit more knee drive'], [/leaned back|folded forward/, 'tall posture, leaning from the ankles'], [/head tended/, 'eyes up on the horizon']];
+const FOCUS = [[/cadence/i, 'a slightly quicker cadence'], [/bounced/, 'less bounce'], [/hips dipped/, 'level hips'], [/midline/, 'feet landing under your hips'], [/arms swung/, 'a straight arm swing'], [/out in front/, 'landing under your body'], [/knee drive/, 'a bit more knee drive'], [/leaned back|folded forward/, 'tall posture, leaning from the ankles'], [/head tended/, 'eyes up on the horizon'], [/crept up late/, 'keeping your hips level in the last third of the run']];
 const focusOf = t => (FOCUS.find(([r]) => r.test(t)) || [0, 'the first item below'])[1];
 function runCadence(from) { const c = cadSeries.filter(c => c.t >= from && c.cad && c.conf !== 'none').map(c => c.cad); return c.length >= 5 ? Math.round(median(c)) : null; }
 function endRun() {
@@ -721,6 +740,7 @@ function endRun() {
   if (C.length < 10) { say("Run ended. I didn't see enough running to make a report.", { priority: true }); if (fileMode) stop(); return; }
   if (fileMode) stop();
   const cads = C.map(c => c.cad), avgCad = Math.round(median(cads)), atT = Math.round(100 * share(cads, c => c >= target - 1));
+  let dropTrend = null; const dropMin = [];
   const good = [], work = [], stats = [[mmss(dur), 'total time'], [avgCad, 'typical cadence (steps/min)'], [atT + '%', `of running time at ${target}+`]];
   if (atT >= 70) good.push(`Cadence was at or above ${target} for ${atT}% of your running. Great rhythm.`);
   else work.push(`Cadence reached ${target}+ for ${atT}% of your running (typical ${avgCad}). Aim to bump it 5 to 8% with quick, light feet. Rehearse with the metronome on easy runs or short strides.`);
@@ -733,6 +753,17 @@ function endRun() {
   if (back.length >= 20) {
     const dr = back.filter(s => s.drop != null).map(s => s.drop), cr = back.filter(s => s.cross != null).map(s => s.cross), am = back.filter(s => s.arm != null).map(s => s.arm);
     if (dr.length >= 20) { const m = median(dr); stats.push([m.toFixed(1) + '°', 'typical hip drop']); (m > T.drop ? work : good).push(m > T.drop ? `Your hips dipped about ${m.toFixed(0)}° on each landing. Cue: run quick and light. Pair that with single-leg strength work (step-downs, side planks, clamshells), and practise holding form on strides when you're tired.` : 'Your hips stayed nice and level.'); }
+    // hip drop over the run and side to side
+    const ds = back.filter(s => s.drop != null);
+    if (ds.length >= 60) {
+      const third = realDur / 3, early = ds.filter(s => s.t < runStart + third).map(s => s.drop), late = ds.filter(s => s.t >= runStart + 2 * third).map(s => s.drop);
+      if (early.length >= 20 && late.length >= 20) {
+        const a = median(early), b = median(late); dropTrend = [a, b];
+        if (b - a >= 1.5) { const gi = good.indexOf('Your hips stayed nice and level.'); if (gi >= 0) good.splice(gi, 1); } if (b - a >= 1.5) work.push(`Hip drop crept up late in the run, from about ${a.toFixed(1)}° to ${b.toFixed(1)}°. That's usually glute fatigue: on long runs, add a few 20-second strides in the last third with a quick, light cue, and keep up single-leg strength work.`);
+        else good.push(`Your hips held steady from start to finish (about ${a.toFixed(1)}° early, ${b.toFixed(1)}° late).`);
+      }
+      for (let m0 = runStart; m0 < now; m0 += 60000) { const v = ds.filter(s => s.t >= m0 && s.t < m0 + 60000).map(s => s.drop); if (v.length >= 20) dropMin.push({ t: m0 + 30000, v: median(v) }); }
+    }
     if (cr.length >= 20) { const f = share(cr, x => x < 0); stats.push([Math.round(f * 100) + '%', 'steps landing across the midline']); (f > T.cross ? work : good).push(f > T.cross ? `About ${Math.round(f * 100)}% of steps landed across your midline. Picture running on two lines, one under each hip.` : 'Your feet landed nicely under your hips without crossing over.'); }
     if (am.length >= 20) { const f = share(am, x => x < -0.15); (f > T.arm ? work : good).push(f > T.arm ? 'Your arms swung across your body on many steps. Drive your elbows straight back and relax your shoulders. Hills and strides are good places to practise.' : 'Your arm swing stayed straight and relaxed.'); }
   }
@@ -746,17 +777,25 @@ function endRun() {
   }
   const verdict = work.length === 0 ? 'Beautiful run' : work.length === 1 ? 'Strong run' : 'Good run, with a couple of things to try';
   const esc = x => String(x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  // cadence chart
-  const W = 600, H = 160, t0 = runStart, pts = [];
-  const lo = Math.min(target - 15, ...cads) - 2, hi = Math.max(target + 15, ...cads) + 2;
-  const X = t => 30 + Math.max(0, t - t0) / realDur * (W - 40), Y = c => H - 20 - (c - lo) / (hi - lo) * (H - 30);
-  for (let i = 0; i < C.length; i += 3) { const seg = C.slice(i, i + 3); pts.push(X(avg(seg.map(s => s.t))).toFixed(1) + ',' + Y(avg(seg.map(s => s.cad))).toFixed(1)); }
-  const chart = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cadence over time">
-    <line x1="30" x2="${W - 10}" y1="${Y(target)}" y2="${Y(target)}" stroke="#7ddc8a" stroke-dasharray="6 6"/>
-    <text x="${W - 12}" y="${Y(target) - 6}" fill="#7ddc8a" font-size="12" text-anchor="end">target ${target}</text>
-    <polyline points="${pts.join(' ')}" fill="none" stroke="#5ee0c8" stroke-width="2.5" stroke-linejoin="round"/>
-    <text x="4" y="14" fill="#a4a49e" font-size="12">${Math.round(hi)}</text><text x="4" y="${H - 20}" fill="#a4a49e" font-size="12">${Math.round(lo)}</text>
+  const lineChart = (P, ref, refLabel, lo, hi, unit, label) => {
+    const W = 600, H = 160, t0 = runStart;
+    const X = t => 30 + Math.max(0, t - t0) / realDur * (W - 40), Y = c => H - 20 - (Math.max(lo, Math.min(hi, c)) - lo) / (hi - lo) * (H - 30);
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}">
+    <line x1="30" x2="${W - 10}" y1="${Y(ref)}" y2="${Y(ref)}" stroke="#7ddc8a" stroke-dasharray="6 6"/>
+    <text x="${W - 12}" y="${Y(ref) - 6}" fill="#7ddc8a" font-size="12" text-anchor="end">${refLabel}</text>
+    <polyline points="${P.map(p => X(p.t).toFixed(1) + ',' + Y(p.v).toFixed(1)).join(' ')}" fill="none" stroke="#5ee0c8" stroke-width="2.5" stroke-linejoin="round"/>
+    <text x="4" y="14" fill="#a4a49e" font-size="12">${Math.round(hi)}${unit}</text><text x="4" y="${H - 20}" fill="#a4a49e" font-size="12">${Math.round(lo)}${unit}</text>
     <text x="30" y="${H - 4}" fill="#a4a49e" font-size="12">0:00</text><text x="${W - 10}" y="${H - 4}" fill="#a4a49e" font-size="12" text-anchor="end">${mmss(dur)}</text></svg>`;
+  };
+  const step = Math.max(3, Math.round(C.length / 200)), cp = [];
+  for (let i = 0; i < C.length; i += step) { const seg = C.slice(i, i + step); cp.push({ t: avg(seg.map(s => s.t)), v: avg(seg.map(s => s.cad)) }); }
+  const chart = lineChart(cp, target, 'target ' + target, Math.min(target - 15, ...cads) - 2, Math.max(target + 15, ...cads) + 2, '', 'Cadence over time')
+    + (dropMin.length >= 3 ? `<h3 style="margin:12px 0 0">Hip drop by minute</h3>` + lineChart(dropMin, T.drop, 'cue above ' + T.drop + '°', 0, Math.max(T.drop + 4, ...dropMin.map(d => d.v)) + 1, '°', 'Hip drop by minute') : '');
+  // cue summary: full list for short runs, counts for long ones
+  const NAMES = { cadence: 'Cadence', bounce: 'Bounce', cross: 'Feet crossing', drop: 'Hip drop', arm: 'Arm swing', over: 'Overstriding', knee: 'Knee drive', lean: 'Posture', gaze: 'Eyes up', fade: 'Late-run rhythm' };
+  const tips = {}, praise = {};
+  for (const c of cueLog) if (NAMES[c.key]) (c.cls === 'tip' ? tips : praise)[c.key] = ((c.cls === 'tip' ? tips : praise)[c.key] || 0) + 1;
+  const cueSummary = Object.keys(NAMES).filter(k => tips[k] || praise[k]).map(k => `${NAMES[k]}: ${tips[k] || 0} tip${tips[k] === 1 ? '' : 's'}, ${praise[k] || 0} well done`);
   el.innerHTML = `
     <h2>${verdict}</h2>
     <p class="mute">${work.length ? 'Top thing to try next run: ' + esc(focusOf(work[0])) + '.' : 'Keep doing exactly what you are doing.'}</p>
@@ -766,14 +805,26 @@ function endRun() {
       <div class="good"><h3>What went well</h3><ul>${good.length ? good.map(g => `<li>${esc(g)}</li>`).join('') : '<li>You showed up and ran. That counts.</li>'}</ul></div>
       <div class="bad"><h3>What to try next time</h3><ul>${work.length ? work.map(b => `<li>${esc(b)}</li>`).join('') : '<li>Nothing stood out. Lovely form.</li>'}</ul></div>
     </div>
-    ${cueLog.length ? `<h3 style="margin:16px 0 6px">Cues during the run</h3><ul>${cueLog.map(c => `<li>${mmss(c.at)} · ${esc(c.text)}</li>`).join('')}</ul>` : ''}
-    <div class="row" style="margin-top:16px"><button id="again">Close report</button><button class="alt" id="copy">Copy report</button><span class="mute" id="copied"></span></div>`;
+    ${cueSummary.length ? `<h3 style="margin:16px 0 6px">Cues during the run</h3><ul>${cueSummary.map(c => `<li>${esc(c)}</li>`).join('')}</ul>` : ''}
+    ${cueLog.length && cueLog.length <= 15 ? `<ul style="margin-top:6px">${cueLog.map(c => `<li>${mmss(c.at)} · ${esc(c.text)}</li>`).join('')}</ul>` : ''}
+    <div class="row" style="margin-top:16px"><button id="copy">Copy for Strava / Coros</button>${navigator.share ? '<button class="alt" id="share">Share</button>' : ''}<button class="alt" id="again">Close report</button><span class="mute" id="copied"></span></div>`;
   el.hidden = false; el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   $('again').addEventListener('click', () => { el.hidden = true; window.scrollTo({ top: 0 }); });
+  // short plain text that pastes cleanly into a Strava or Coros activity description
+  const first = x => x.split(/(?<=\.)\s/)[0];
+  const txt = [`Treadmill form check: ${verdict.toLowerCase()}`,
+    `Time ${mmss(dur)} · cadence ${avgCad} spm (${atT}% at ${target}+)`,
+    ...stats.slice(3).map(([b, s2]) => `${s2[0].toUpperCase() + s2.slice(1)}: ${b}`),
+    ...(dropTrend ? [`Hip drop early ${dropTrend[0].toFixed(1)}° → late ${dropTrend[1].toFixed(1)}°`] : []),
+    ...(good.length ? ['Went well: ' + good.slice(0, 3).map(first).join(' ')] : []),
+    ...(work.length ? ['Next time: ' + work.slice(0, 3).map(first).join(' ')] : []),
+    'Running form coach'].join('\n');
   $('copy').addEventListener('click', async () => {
-    const txt = `Run report: ${verdict}\n${stats.map(([b, s]) => `- ${s}: ${b}`).join('\n')}\nWent well:\n${good.map(g => '- ' + g).join('\n')}\nTry next time:\n${work.map(b => '- ' + b).join('\n')}`;
-    try { await navigator.clipboard.writeText(txt); $('copied').textContent = 'Copied'; } catch { $('copied').textContent = 'Copy failed'; }
+    try { await navigator.clipboard.writeText(txt); $('copied').textContent = 'Copied. Paste it into the activity description.'; }
+    catch { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); $('copied').textContent = 'Copied'; } catch { $('copied').textContent = 'Copy failed'; } ta.remove(); }
   });
+  if ($('share')) $('share').addEventListener('click', () => navigator.share({ text: txt }).catch(() => {}));
+  window.__reportText = txt;
   say(`Run complete. Typical cadence ${avgCad}. ` + (work.length ? 'Your report has one or two things to try next time. ' : '') + 'Great work today.', { priority: true, cls: 'good' });
 }
 
