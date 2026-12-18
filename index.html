@@ -23,6 +23,8 @@ video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain
 .cue{position:absolute;left:16px;right:16px;bottom:16px;padding:12px 16px;border-radius:10px;background:rgba(0,0,0,.6);font-size:22px;font-weight:700;text-align:center;transition:background .2s}
 .cue.tip{background:rgba(255,179,91,.9);color:#111}.cue.good{background:rgba(125,220,138,.9);color:#111}.cue.info{background:rgba(94,224,200,.9);color:#111}
 .cue[hidden]{display:none}
+.flip{position:absolute;right:12px;bottom:84px;min-height:36px;padding:0 12px;font-size:14px;background:rgba(0,0,0,.55);color:var(--ink);border:1px solid rgba(255,255,255,.25)}
+.flip[hidden]{display:none}
 .hint{position:absolute;left:50%;top:12px;transform:translateX(-50%);max-width:60%;padding:4px 10px;border-radius:8px;background:rgba(0,0,0,.55);color:var(--ink);font-size:13px;text-align:center}
 button:disabled{opacity:.4;cursor:default}
 .big{position:absolute;top:12px;left:16px;font-size:64px;font-weight:800;line-height:1;color:var(--hi);text-shadow:0 2px 12px #000}
@@ -79,6 +81,7 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <div class="clock" id="clock">0:00<small id="phase">Ready</small></div>
       <div class="cue" id="cue">Press Start</div>
       <div class="hint" id="hint" hidden></div>
+      <button class="flip" id="flip" hidden aria-label="Switch between front and back camera">Flip camera</button>
       <div class="splash" id="splash"><div>
         <p><strong>Set up:</strong> put your phone on a tripod or shelf 2 to 3 metres behind you or beside the treadmill, so it sees you from head to feet. Turn it sideways if it fits better. If only your hips, legs and feet fit, it still works, with fewer cues.</p>
         <p class="mute">Turn your volume up or wear headphones. I'll check in about every 25 seconds, one cue at a time.</p>
@@ -701,19 +704,31 @@ async function start() {
     if (opt('optMetro')) { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); }
     status.textContent = 'Asking for camera…';
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('this browser does not allow camera access here');
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
-    fileMode = false; video.srcObject = stream; video.loop = false; await video.play();
-    $('stage').classList.remove('mirror');
+    await openCamera();
     await loadModel(status); begin();
   } catch (e) {
     status.textContent = 'Could not start: ' + (e && e.message ? e.message : e) + '. If the camera was blocked, allow it in the browser address bar.';
   }
 }
+// back (main) camera by default; the Flip button on the video switches and remembers the choice
+let facing = localStorage.getItem('runcoachFacing') || 'environment';
+async function openCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
+  fileMode = false; video.srcObject = stream; video.loop = false; await video.play();
+  $('stage').classList.toggle('mirror', facing === 'user');
+  // only offer Flip when the device has more than one camera
+  try { const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); $('flip').hidden = cams.length < 2; } catch { $('flip').hidden = true; }
+}
+$('flip').addEventListener('click', async () => {
+  facing = facing === 'user' ? 'environment' : 'user'; localStorage.setItem('runcoachFacing', facing);
+  try { await openCamera(); sm = null; } catch (e) { facing = facing === 'user' ? 'environment' : 'user'; }
+});
 async function startFile(f) {
   const status = $('status');
   try {
     if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
-    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } $('flip').hidden = true;
     video.srcObject = null; video.src = URL.createObjectURL(f); fileMode = true; video.loop = false;
     $('stage').classList.remove('mirror');
     await loadModel(status); await video.play(); begin();
@@ -723,7 +738,7 @@ function stop() {
   running = false; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.pause();
   clockStarted = false; paused = false; setButtons(); stopListening();
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-  $('splash').style.display = ''; $('status').textContent = 'Camera stopped.'; ctx.clearRect(0, 0, canvas.width, canvas.height);
+  $('flip').hidden = true; $('splash').style.display = ''; $('status').textContent = 'Camera stopped.'; ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
 
 // ---------- report ----------
