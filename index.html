@@ -827,6 +827,12 @@ function handleCommand(raw) {
 }
 $('optCmd').addEventListener('change', () => { if (opt('optCmd')) startListening(); else stopListening(); });
 $('pause').addEventListener('click', togglePause);
+// phone rotated mid-session: the camera feed flips between landscape and portrait
+video.addEventListener('resize', () => {
+  if (!video.videoWidth) return;
+  $('stage').style.setProperty('--ar', video.videoWidth + '/' + video.videoHeight);
+  sm = null; torsoE = 0; ratioE = null; tiltBase = null; stance = null; acc = null;
+});
 $('start').addEventListener('click', start);
 $('fileBtn').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', e => { if (e.target.files[0]) startFile(e.target.files[0]); });
