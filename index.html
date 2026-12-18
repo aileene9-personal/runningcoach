@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700;800&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#121211;--ink:#f3f3f0;--mute:#a4a49e;--panel:#1d1d1b;--line:#33332f;--hi:#5ee0c8;--good:#7ddc8a;--bad:#ffb35b}
+:root{color-scheme:dark;--bg:#121211;--ink:#f3f3f0;--mute:#a4a49e;--panel:#1d1d1b;--line:#33332f;--hi:#5ee0c8;--good:#7ddc8a;--bad:#ffb35b}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif}
 header{display:flex;flex-wrap:wrap;gap:12px;align-items:baseline;justify-content:space-between;padding:16px 20px;max-width:1280px;margin:auto}
@@ -48,7 +48,7 @@ label{display:flex;gap:10px;align-items:center;min-height:36px}
 input[type=checkbox]{flex-shrink:0;width:20px;height:20px;accent-color:var(--hi)}
 input[type=number]{width:4.5em}
 select,input[type=number]{font:inherit;font-size:16px;min-height:40px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:0 8px}
-select{max-width:100%}
+select{max-width:100%;-webkit-appearance:none;appearance:none;padding-right:32px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23f3f3f0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 12px}
 .meter{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.5em;gap:8px;align-items:center;font-size:14px;margin:6px 0}
 .bar{height:10px;background:var(--line);border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--hi);width:0;transition:width .3s}
