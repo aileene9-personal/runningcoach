@@ -90,7 +90,7 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <h2>Live form <span class="tag" id="viewTag">view: –</span></h2>
       <div id="meters"></div>
       <div class="meter"><span>Tracking</span><div class="bar"><i id="mVis"></i></div><span id="vVis">–</span></div>
-      <div class="row" style="margin-top:8px"><button class="alt" id="pause" disabled>Pause</button><button id="end">End run and get report</button><button class="alt" id="stop">Stop camera</button></div>
+      <div class="row" style="margin-top:8px"><button id="end" disabled>Start run</button><button class="alt" id="pause" disabled>Pause</button><button class="alt" id="stop">Stop camera</button></div>
     </div>
     <div class="card">
       <h2>Coaching</h2>
@@ -105,7 +105,8 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <label><input type="checkbox" id="optVoice" checked data-save> Speak cues out loud</label>
       <label><input type="checkbox" id="optShow" checked data-save> Also show cues on screen</label>
       <label><input type="checkbox" id="optMetro" data-save> Soft metronome at target cadence (pauses while I talk)</label>
-      <label><input type="checkbox" id="optCmd" data-save> Voice commands: "coach pause", "coach resume", "coach how am I doing", "coach finish" (uses the microphone)</label>
+      <label><input type="checkbox" id="optAuto" checked data-save> Start the run automatically when I start running</label>
+      <label><input type="checkbox" id="optCmd" data-save> Voice commands: "coach start", "coach pause", "coach resume", "coach how am I doing", "coach finish" (uses the microphone)</label>
       <p class="mute" id="cmdStatus" hidden></p>
       <div class="row"><button class="alt" id="test">Test voice</button></div>
     </div>
@@ -182,7 +183,7 @@ function pump() {
   if (now < quietUntil) { setTimeout(pump, quietUntil - now + 10); return; }
   const it = Q.shift(); talking = true;
   showCue(it.text, it.cls);
-  if (running) { cueLog.push({ at: elapsed(clock()), text: it.text }); renderCues(); }
+  if (running && clockStarted) { cueLog.push({ at: elapsed(clock()), text: it.text }); renderCues(); }
   const words = it.text.split(/\s+/).length;
   const synth = 'speechSynthesis' in window && opt('optVoice');
   if (!synth) { talkTimer = setTimeout(done, 1500 + words * 300); return; }
@@ -255,7 +256,7 @@ function elapsed(now) { return clockStarted ? Math.max(0, now - runStart - pause
 function workoutTick(now) {
   const el = elapsed(now);
   $('clock').firstChild.nodeValue = mmss(el);
-  if (!clockStarted) { $('phase').textContent = 'Starts when you start running'; return; }
+  if (!clockStarted) { $('phase').textContent = opt('optAuto') ? 'Ready: starts when you run' : 'Ready: tap Start run'; return; }
   if (paused) { $('phase').textContent = 'Paused'; return; }
   if (!phases.length) {
     $('phase').textContent = 'Steady run';
@@ -292,7 +293,7 @@ function workoutTick(now) {
 
 // ---------- pose analysis ----------
 let landmarker = null, stream = null, running = false, lastVideoTime = -1, runStart = 0, fileMode = false;
-let sessionStart = 0, clockStarted = false, paused = false, pausedAt = 0, pausedTotal = 0;
+let sessionStart = 0, autoArmed = true, clockStarted = false, paused = false, pausedAt = 0, pausedTotal = 0;
 let sm = null, torsoE = 0, ratioE = null, view = 'angled', tiltBase = null, sideEma = 0, dirE = 0;
 let frames = [], steps = [], cadSeries = [], leanBuf = [], gazeBuf = [], leanAll = [], gazeAll = [];
 let upper = true, legsOnlySince = 0, legsOnlySaid = false;
@@ -300,10 +301,15 @@ let stance = null, stepStart = 0, acc = null, lastFrameT = 0, lastCadT = 0, lost
 let isRunning = false, runningSince = 0, notRunningSaid = false, lastPriority = 0, nextSlot = 0;
 const lastCued = {}, pendingPraise = {}; let lastPositive = 0;
 
-function resetRun() {
+// camera/tracking state: reset when the camera starts
+function resetTracking() {
   sm = null; torsoE = 0; ratioE = null; tiltBase = null; sideEma = 0; dirE = 0;
-  frames = []; steps = []; cadSeries = []; leanBuf = []; gazeBuf = []; leanAll = []; gazeAll = []; stance = null; acc = null; lastCadT = 0; lostSince = 0;
-  isRunning = false; runningSince = 0; notRunningSaid = false; lastPositive = 0; legsOnlySince = 0; legsOnlySaid = false;
+  frames = []; cadSeries = []; leanBuf = []; gazeBuf = []; stance = null; acc = null; lastCadT = 0; lostSince = 0;
+  isRunning = false; runningSince = 0; legsOnlySince = 0; legsOnlySaid = false; autoArmed = true;
+}
+// run-session state: reset each time a run starts
+function resetRun() {
+  steps = []; cadSeries = cadSeries.slice(-8); leanAll = []; gazeAll = []; notRunningSaid = false; lastPositive = 0;
   for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k];
   cueLog.length = 0; renderCues(); quietUntil = 0; phaseIdx = -1; warned = -1; lastTimeCheck = 0; buildPhases();
   $('report').hidden = true;
@@ -351,9 +357,9 @@ function computeCadence(t) {
   cadSeries.push({ t, cad: ok ? cad : null, conf: ok ? conf : 'none', bounce: ok ? bounce : null, view });
   if (ok) {
     if (!isRunning) { isRunning = true; runningSince = t; nextSlot = Math.max(nextSlot, t + 20000); }
-    if (!clockStarted) { clockStarted = true; runStart = t - 5000; pausedTotal = 0; say(phases.length ? "I see you running. Workout clock started." : "I see you running. Clock started. Nice and relaxed to begin.", { priority: true }); lastPriority = t; }
+    if (!clockStarted && autoArmed && opt('optAuto') && running) startSession(t, true);
   }
-  else if (isRunning && !cadSeries.slice(-6).some(c => c.cad)) isRunning = false;
+  else if (isRunning && !cadSeries.slice(-6).some(c => c.cad)) { isRunning = false; autoArmed = true; }
   $('big').firstChild.nodeValue = ok ? Math.round(cad) : '–';
 }
 
@@ -526,7 +532,7 @@ const PRAISE = {
   fade: () => "That's it, your rhythm is back. Lovely."
 };
 function coachTick(t) {
-  if (t < nextSlot) return;
+  if (!clockStarted || t < nextSlot) return;
   const gap = opt('optGap') * 1000; nextSlot = t + gap;
   if (busy() || t - lastPriority < 8000) return;
   if (!isRunning) {
@@ -643,14 +649,29 @@ async function loadModel(status) {
     runningMode: 'VIDEO', numPoses: 1
   });
 }
+function setButtons() {
+  $('end').disabled = !running; $('end').textContent = clockStarted ? 'End run and get report' : 'Start run';
+  $('pause').disabled = !clockStarted; $('pause').textContent = paused ? 'Resume' : 'Pause';
+}
+// step 1: camera + tracking on, coach ready, no clock and no form cues yet
 function begin() {
   $('stage').style.setProperty('--ar', video.videoWidth + '/' + video.videoHeight);
   $('splash').style.display = 'none';
-  resetRun(); running = true; sessionStart = runStart = performance.now(); nextSlot = runStart + 30000; nextBeat = 0;
-  clockStarted = false; paused = false; pausedTotal = 0; $('pause').disabled = false; $('pause').textContent = 'Pause'; startListening();
+  resetTracking(); resetRun(); running = true; clockStarted = false; paused = false; pausedTotal = 0; nextBeat = 0;
+  setButtons(); startListening();
   if (audio && audio.state === 'suspended') audio.resume();
   keepAwake(); loop();
-  say("Ready when you are. The clock starts when you start running" + (phases.length ? '.' : ", and I'll check in about every " + opt('optGap') + ' seconds.'), { priority: true });
+  say('Coach is ready. ' + (opt('optAuto') ? 'Start running whenever you like, and the run will start on its own.' : 'Tap Start run' + (opt('optCmd') ? ', or say coach start,' : '') + ' when you are ready.'), { priority: true });
+}
+// step 2: a run session (clock, workout, coaching, report)
+function startSession(t, auto) {
+  if (!running || clockStarted) return;
+  resetRun(); $('report').hidden = true;
+  clockStarted = true; paused = false; pausedTotal = 0; autoArmed = false;
+  sessionStart = t; runStart = auto ? t - 5000 : t; nextSlot = t + 20000; lastPriority = t;
+  setButtons();
+  say(auto ? (phases.length ? 'I see you running. Workout started.' : 'I see you running. Run started. Nice and relaxed to begin.')
+           : (phases.length ? "Run started. Let's go." : "Run started. I'll start coaching once you're moving."), { priority: true });
 }
 async function start() {
   const status = $('status');
@@ -679,7 +700,7 @@ async function startFile(f) {
 }
 function stop() {
   running = false; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.pause();
-  $('pause').disabled = true; stopListening();
+  clockStarted = false; paused = false; setButtons(); stopListening();
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   $('splash').style.display = ''; $('status').textContent = 'Camera stopped.'; ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
@@ -692,8 +713,10 @@ function endRun() {
   const now = clock(), dur = elapsed(now), realDur = Math.max(1, now - runStart), target = opt('optTarget'), T = TH[opt('optSens')];
   const C = cadSeries.filter(c => c.cad);
   const el = $('report');
-  if (!clockStarted || C.length < 10) { say("I didn't see enough running to make a report yet.", { priority: true }); if (fileMode) stop(); return; }
-  stop();
+  if (!clockStarted) return;
+  clockStarted = false; paused = false; autoArmed = !isRunning; setButtons();
+  if (C.length < 10) { say("Run ended. I didn't see enough running to make a report.", { priority: true }); if (fileMode) stop(); return; }
+  if (fileMode) stop();
   const cads = C.map(c => c.cad), avgCad = Math.round(median(cads)), atT = Math.round(100 * share(cads, c => c >= target - 1));
   const good = [], work = [], stats = [[mmss(dur), 'total time'], [avgCad, 'typical cadence (steps/min)'], [atT + '%', `of running time at ${target}+`]];
   if (atT >= 70) good.push(`Cadence was at or above ${target} for ${atT}% of your running. Great rhythm.`);
@@ -741,7 +764,7 @@ function endRun() {
       <div class="bad"><h3>What to try next time</h3><ul>${work.length ? work.map(b => `<li>${esc(b)}</li>`).join('') : '<li>Nothing stood out. Lovely form.</li>'}</ul></div>
     </div>
     ${cueLog.length ? `<h3 style="margin:16px 0 6px">Cues during the run</h3><ul>${cueLog.map(c => `<li>${mmss(c.at)} · ${esc(c.text)}</li>`).join('')}</ul>` : ''}
-    <div class="row" style="margin-top:16px"><button id="again">Start another run</button><button class="alt" id="copy">Copy report</button><span class="mute" id="copied"></span></div>`;
+    <div class="row" style="margin-top:16px"><button id="again">Close report</button><button class="alt" id="copy">Copy report</button><span class="mute" id="copied"></span></div>`;
   el.hidden = false; el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   $('again').addEventListener('click', () => { el.hidden = true; window.scrollTo({ top: 0 }); });
   $('copy').addEventListener('click', async () => {
@@ -752,12 +775,12 @@ function endRun() {
 }
 
 function togglePause() {
-  if (!running) return;
+  if (!running || !clockStarted) return;
   const now = clock();
-  if (!paused) { paused = true; pausedAt = now; if (fileMode) video.pause(); $('pause').textContent = 'Resume'; say('Paused. Say coach resume, or tap Resume, when you are ready.', { priority: true }); }
+  if (!paused) { paused = true; pausedAt = now; if (fileMode) video.pause(); setButtons(); say('Paused. Say coach resume, or tap Resume, when you are ready.', { priority: true }); }
   else {
     paused = false; pausedTotal += now - pausedAt; if (fileMode) video.play();
-    $('pause').textContent = 'Pause'; nextSlot = now + 20000; lastPriority = now;
+    setButtons(); nextSlot = now + 20000; lastPriority = now;
     say(clockStarted ? 'Welcome back. Clock is running again.' : 'Resumed.', { priority: true });
   }
 }
@@ -795,8 +818,8 @@ function handleCommand(raw) {
   const t = raw.toLowerCase();
   if (!/\b(coach|couch|coast)\b/.test(t)) return;
   if (/\b(pause|stop|wait|hold)\b/.test(t)) { if (!paused) togglePause(); }
-  else if (/\b(resume|continue|go|start|unpause)\b/.test(t)) { if (paused) togglePause(); }
-  else if (/\b(finish|end|done|report)\b/.test(t)) endRun();
+  else if (/\b(resume|continue|go|start|unpause|begin)\b/.test(t)) { if (paused) togglePause(); else if (!clockStarted) startSession(clock(), false); }
+  else if (/\b(finish|end|done|report)\b/.test(t)) { if (clockStarted) endRun(); }
   else if (/how am i|how'?s it|status|time|cadence/.test(t)) status();
 }
 $('optCmd').addEventListener('change', () => { if (opt('optCmd')) startListening(); else stopListening(); });
@@ -805,11 +828,11 @@ $('start').addEventListener('click', start);
 $('fileBtn').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', e => { if (e.target.files[0]) startFile(e.target.files[0]); });
 $('stop').addEventListener('click', stop);
-$('end').addEventListener('click', () => { if (running) endRun(); });
+$('end').addEventListener('click', () => { if (!running) return; if (clockStarted) endRun(); else startSession(clock(), false); });
 $('test').addEventListener('click', () => { if ('speechSynthesis' in window) speechSynthesis.cancel(); Q.length = 0; done(); talking = false; quietUntil = 0; say("Hi, I'm your running coach. Nice and easy, you're doing great.", { priority: true, cls: 'good' }); });
 syncUI(); updateView(); renderChecks();
 // hooks for automated testing only
-window.__rc = { analyse, done, setClock: f => { clock = f; }, computeCadence, assess, coachTick, get steps() { return steps; }, get cadSeries() { return cadSeries; }, get view() { return view; }, get cueLog() { return cueLog; }, reset: t => { resetRun(); running = true; sessionStart = runStart = t; clockStarted = false; paused = false; pausedTotal = 0; nextSlot = t + 30000; }, pause: () => togglePause(), get clock() { return elapsed(clock()); }, endRun, setVideo: (w, h) => Object.defineProperty(video, 'videoWidth', { value: w, configurable: true }) && Object.defineProperty(video, 'videoHeight', { value: h, configurable: true }) };
+window.__rc = { analyse, done, setClock: f => { clock = f; }, computeCadence, assess, coachTick, get steps() { return steps; }, get cadSeries() { return cadSeries; }, get view() { return view; }, get cueLog() { return cueLog; }, reset: t => { resetTracking(); resetRun(); running = true; sessionStart = runStart = t; clockStarted = false; paused = false; pausedTotal = 0; nextSlot = t + 30000; }, start: t => startSession(t, false), get started() { return clockStarted; }, pause: () => togglePause(), get clock() { return elapsed(clock()); }, endRun, setVideo: (w, h) => Object.defineProperty(video, 'videoWidth', { value: w, configurable: true }) && Object.defineProperty(video, 'videoHeight', { value: h, configurable: true }) };
 </script>
 </body>
 </html>
