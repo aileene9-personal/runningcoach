@@ -204,7 +204,7 @@ function done() {
 const busy = () => talking || Q.length > 0;
 let cueTimer;
 function showCue(text, cls) {
-  cueEl.hidden = !opt('optShow') && running;
+  cueEl.hidden = !opt('optShow') && running && clockStarted;
   cueEl.textContent = text; cueEl.className = 'cue ' + (cls || '');
   clearTimeout(cueTimer); cueTimer = setTimeout(() => { cueEl.className = 'cue'; }, 4000);
 }
@@ -309,7 +309,7 @@ function resetTracking() {
 }
 // run-session state: reset each time a run starts
 function resetRun() {
-  steps = []; cadSeries = cadSeries.slice(-8); leanAll = []; gazeAll = []; notRunningSaid = false; lastPositive = 0;
+  steps = []; cadSeries = cadSeries.slice(-8); leanAll = []; gazeAll = []; notRunningSaid = false; lastPositive = 0; legsOnlySaid = false;
   for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k];
   cueLog.length = 0; renderCues(); quietUntil = 0; phaseIdx = -1; warned = -1; lastTimeCheck = 0; buildPhases();
   $('report').hidden = true;
@@ -386,14 +386,13 @@ function analyse(raw, t) {
   trackPct = legs.reduce((a, i) => a + (seen(i) ? 1 : 0), 0) / legs.length * (upper ? 1 : 0.7);
   if (!legs.every(seen)) {
     lostSince = lostSince || t; stance = null; acc = null;
-    if (t - lostSince > 3000 && !busy() && t - (lastCued.frame || -1e9) > 30000) {
-      lastCued.frame = t;
-      say(!feet.every(seen) ? "I can't see your feet. Move the camera back or tilt it down so your feet are in the picture." : "I can't see your hips and legs clearly. Move the camera back a little.", { cls: 'tip' });
-    }
+    const msg = !feet.every(seen) ? "I can't see your feet. Move the camera back or tilt it down so your feet are in the picture." : "I can't see your hips and legs clearly. Move the camera back a little.";
+    if (!clockStarted) { if (t - lostSince > 1500 && !busy()) showCue(msg, 'tip'); } // before the run: on screen only, no talking
+    else if (t - lostSince > 3000 && !busy() && t - (lastCued.frame || -1e9) > 30000) { lastCued.frame = t; say(msg, { cls: 'tip' }); }
     return;
   }
   lostSince = 0;
-  if (!upper) { legsOnlySince = legsOnlySince || t; if (t - legsOnlySince > 5000 && !legsOnlySaid && !busy()) { legsOnlySaid = true; say("I can only see your legs, so I'll coach cadence and leg form. Include your shoulders to get posture and arm cues too.", { cls: 'info' }); } }
+  if (!upper) { legsOnlySince = legsOnlySince || t; if (clockStarted && t - legsOnlySince > 5000 && !legsOnlySaid && !busy()) { legsOnlySaid = true; say("I can only see your legs, so I'll coach cadence and leg form. Include your shoulders to get posture and arm cues too.", { cls: 'info' }); } }
   else legsOnlySince = 0;
   const hipM = mid(P[23], P[24]), shM = mid(P[11], P[12]);
   // body scale: shoulder-to-hip when visible, otherwise thigh length (about 0.83 of torso)
