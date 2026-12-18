@@ -161,8 +161,8 @@ function syncUI() {
 }
 // thresholds are deliberately conservative: only cue what the camera can see reliably
 const TH = {
-  gentle: { drop: 10, cross: 0.6, arm: 0.6, bounce: 0.28, shin: 20, thigh: 20, back: -4, hunch: 22 },
-  normal: { drop: 8, cross: 0.5, arm: 0.5, bounce: 0.24, shin: 16, thigh: 25, back: -2, hunch: 18 }
+  gentle: { drop: 10, cross: 0.6, arm: 0.6, bounce: 0.28, shin: 20, thigh: 20, back: -4, hunch: 22, gaze: 38, fade: 6 },
+  normal: { drop: 8, cross: 0.5, arm: 0.5, bounce: 0.24, shin: 16, thigh: 25, back: -2, hunch: 18, gaze: 32, fade: 4 }
 };
 
 // ---------- voice: one cue at a time, never overlapping ----------
@@ -277,7 +277,7 @@ function workoutTick(now) {
     const mins = d => { const m = d / 60000; return m === 1 ? 'one minute' : (Number.isInteger(m) ? m : m.toFixed(1)) + ' minutes'; };
     let msg;
     if (ph.kind === 'easy') msg = `Let's warm up. Easy pace for ${mins(ph.dur)}.`;
-    else if (ph.kind === 'work') msg = `${ph.i === ph.R ? 'Last one!' : 'Hard ' + ph.i + ' of ' + ph.R + '.'} Pick up the pace for ${mins(ph.dur)}. You've got this.`;
+    else if (ph.kind === 'work') msg = `${ph.i === ph.R ? 'Last one!' : 'Hard ' + ph.i + ' of ' + ph.R + '.'} Pick up the pace for ${mins(ph.dur)}. Push the ground away. Taller, lighter, faster.`;
     else if (ph.kind === 'rest') msg = `Nice work. Ease off and recover for ${mins(ph.dur)}.`;
     else if (ph.kind === 'cool') msg = `All the hard work is done. Cool down easy for ${mins(ph.dur)}.`;
     else msg = first ? `Let's go. ${mins(ph.dur)} steady.` : '';
@@ -288,7 +288,7 @@ function workoutTick(now) {
 // ---------- pose analysis ----------
 let landmarker = null, stream = null, running = false, lastVideoTime = -1, runStart = 0, fileMode = false;
 let sm = null, torsoE = 0, ratioE = null, view = 'angled', tiltBase = null, sideEma = 0, dirE = 0;
-let frames = [], steps = [], cadSeries = [], leanBuf = [];
+let frames = [], steps = [], cadSeries = [], leanBuf = [], gazeBuf = [], leanAll = [], gazeAll = [];
 let upper = true, legsOnlySince = 0, legsOnlySaid = false;
 let stance = null, stepStart = 0, acc = null, lastFrameT = 0, lastCadT = 0, lostSince = 0, trackPct = 0;
 let isRunning = false, runningSince = 0, notRunningSaid = false, lastPriority = 0, nextSlot = 0;
@@ -296,7 +296,7 @@ const lastCued = {}, pendingPraise = {}; let lastPositive = 0;
 
 function resetRun() {
   sm = null; torsoE = 0; ratioE = null; tiltBase = null; sideEma = 0; dirE = 0;
-  frames = []; steps = []; cadSeries = []; leanBuf = []; stance = null; acc = null; lastCadT = 0; lostSince = 0;
+  frames = []; steps = []; cadSeries = []; leanBuf = []; gazeBuf = []; leanAll = []; gazeAll = []; stance = null; acc = null; lastCadT = 0; lostSince = 0;
   isRunning = false; runningSince = 0; notRunningSaid = false; lastPositive = 0; legsOnlySince = 0; legsOnlySaid = false;
   for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k];
   cueLog.length = 0; renderCues(); quietUntil = 0; phaseIdx = -1; warned = -1; lastTimeCheck = 0; buildPhases();
@@ -400,6 +400,9 @@ function analyse(raw, t) {
   if (view === 'side' && upper) {
     leanBuf.push({ t, v: deg(Math.atan2((P[N.s].x - P[N.h].x) * dir, P[N.h].y - P[N.s].y)) });
     while (leanBuf.length && leanBuf[0].t < t - 20000) leanBuf.shift();
+    // head pitch: nose below the ear line = looking down (side view only)
+    const ear = P[near === 'L' ? 7 : 8], nose = P[0];
+    if (seen(0) && ear.v > 0.5) { gazeBuf.push({ t, v: deg(Math.atan2(nose.y - ear.y, Math.abs(nose.x - ear.x) || 1e-6)) }); while (gazeBuf.length && gazeBuf[0].t < t - 20000) gazeBuf.shift(); }
   }
 
   // stance = the foot lower in the image; a switch marks a new step
@@ -407,7 +410,10 @@ function analyse(raw, t) {
   if (ns !== stance) onSwitch(ns, t, near, dir);
   if (acc && stance) accumulate(P, near, dir);
 
-  if (t - lastCadT >= 1000) { lastCadT = t; computeCadence(t); updateMeters(t); }
+  if (t - lastCadT >= 1000) {
+    lastCadT = t; computeCadence(t); updateMeters(t);
+    if (isRunning) { const l = leanBuf.filter(x => x.t > t - 1000), g = gazeBuf.filter(x => x.t > t - 1000); if (l.length) leanAll.push(median(l.map(x => x.v))); if (g.length) gazeAll.push(median(g.map(x => x.v))); }
+  }
 }
 
 function onSwitch(F, t, near, dir) {
@@ -476,18 +482,27 @@ function assess(from, to, viewFilter) {
     if (th.length >= 6) { const m = median(th); out.knee = { bad: m < T.thigh, val: m, sev: 0.4 + (T.thigh - m) / 10 }; }
     const ln = leanBuf.filter(l => l.t >= from && l.t <= to).map(l => l.v);
     if (ln.length >= 60) { const m = median(ln); out.lean = { bad: m < T.back || m > T.hunch, val: m, sev: 0.5, back: m < T.back }; }
+    const gz = gazeBuf.filter(l => l.t >= from && l.t <= to).map(l => l.v);
+    if (gz.length >= 60) { const m = median(gz); out.gaze = { bad: m > T.gaze, val: m, sev: 0.45 }; }
+  }
+  // late-run fade: cadence slipping well below where it settled early on (steady runs only)
+  if (!phases.length || phases.every(p => p.kind === 'steady')) {
+    const base = cadSeries.filter(c => c.cad && c.conf === 'high' && c.t > runStart + 60000 && c.t < runStart + 300000).map(c => c.cad);
+    if (to - runStart > 600000 && base.length >= 60 && out.cadence) { const d = median(base) - out.cadence.val; out.fade = { bad: d > T.fade, val: d, sev: 0.9 }; }
   }
   return out;
 }
 const CUE = {
-  cadence: v => pick([`Cadence is ${v.val}. Try slightly quicker, lighter steps, toward ${opt('optTarget')}.`, `You're at ${v.val} steps a minute. Shorten your stride a touch and let your feet turn over a little faster.`]),
-  bounce: () => pick(['Run a little lighter. Think quiet feet, moving forward rather than up.', 'Stay low and smooth. Let your energy go forward, not up.']),
+  cadence: v => pick([`Cadence is ${v.val}. Quick, light feet, toward ${opt('optTarget')}.`, `You're at ${v.val} steps a minute. Shorten your stride a touch and let your feet turn over a little faster.`]),
+  bounce: () => pick(['Run like the ground is hot. Quick, quiet feet.', 'Stay low and smooth. Let your energy go forward, not up.']),
   cross: () => pick(["Let your feet land a little wider, as if you're running on two lines.", 'Keep each foot landing under its own hip.']),
-  drop: () => pick(['Keep your hips level. Gently squeeze your glutes as each foot lands.', 'Run tall through your hips, staying level side to side.']),
+  drop: () => pick(['Run quick and light, and keep your hips level.', 'Run tall through your hips. Gently squeeze your glutes as each foot lands.']),
   arm: () => pick(['Let your arms swing forward and back, not across your body.', 'Relax your shoulders and drive your elbows straight back.']),
-  over: () => pick(['Let your foot land closer to underneath your hips.', 'Shorten your reach a little and land under your body.']),
+  fade: () => pick(['Drive your elbows back and let your legs follow. Relax your shoulders.', 'Feeling it? Quick, light feet. Elbows back, shoulders loose.']),
+  gaze: () => pick(['Eyes up. Pick a point on the horizon.', 'Lift your gaze and let your neck relax.']),
+  over: () => pick(['Land under your hips. Quick, light feet.', 'Shorten your reach a little and land under your body.']),
   knee: () => pick(['Bring your knees forward a little more. Light and springy.', 'Think knees forward, with a little more lift.']),
-  lean: v => v.back ? 'Lean slightly forward from your ankles, staying tall.' : 'Lift your chest and run tall. Eyes up ahead.'
+  lean: v => v.back ? 'Lean slightly forward from your ankles, staying tall.' : pick(['Lean from the ankles, not the waist. Chest toward the horizon.', 'Run tall. Chest toward the horizon.'])
 };
 const PRAISE = {
   cadence: v => `Lovely, cadence is up to ${v.val}. Keep that rhythm.`,
@@ -497,7 +512,9 @@ const PRAISE = {
   arm: () => 'Good, your arm swing is nice and straight now.',
   over: () => "Better. You're landing under yourself now.",
   knee: () => 'Nice knee drive.',
-  lean: () => 'That posture looks great.'
+  lean: () => 'That posture looks great.',
+  gaze: () => 'Nice, eyes up. That looks relaxed.',
+  fade: () => "That's it, your rhythm is back. Lovely."
 };
 function coachTick(t) {
   if (t < nextSlot) return;
@@ -525,7 +542,7 @@ function coachTick(t) {
 // ---------- live UI ----------
 const METERS = {
   back: [['Cadence', 'cadence'], ['Bounce', 'bounce'], ['Hip drop', 'drop'], ['Feet crossing', 'cross'], ['Arms crossing', 'arm']],
-  side: [['Cadence', 'cadence'], ['Bounce', 'bounce'], ['Landing reach', 'over'], ['Knee drive', 'knee'], ['Posture', 'lean']],
+  side: [['Cadence', 'cadence'], ['Bounce', 'bounce'], ['Landing reach', 'over'], ['Knee drive', 'knee'], ['Posture', 'lean'], ['Head down', 'gaze']],
   angled: [['Cadence', 'cadence'], ['Bounce', 'bounce']]
 };
 function fmt(k, v) {
@@ -539,6 +556,7 @@ function fmt(k, v) {
     case 'over': return { txt: Math.round(v.val) + '°', pct: v.val / 30 * 100 };
     case 'knee': return { txt: Math.round(v.val) + '°', pct: v.val / 60 * 100 };
     case 'lean': return { txt: Math.round(v.val) + '°', pct: (v.val + 10) / 35 * 100 };
+    case 'gaze': return { txt: Math.round(v.val) + '°', pct: v.val / 50 * 100 };
   }
 }
 function renderMeters() {
@@ -561,7 +579,7 @@ function updateMeters(t) {
 }
 const CHECKS = {
   back: ['Cadence (steps per minute)', 'Bounce (how much you move up and down)', 'Hip drop: hips staying level as each foot lands', 'Feet crossing the midline', 'Arms swinging across your body'],
-  side: ['Cadence (steps per minute)', 'Bounce (how much you move up and down)', 'Landing reach: foot landing far out in front (overstriding)', 'Knee drive', 'Posture: leaning back or hunching', 'Foot strike type (heel, midfoot, forefoot): shown in the report only, since it is an estimate'],
+  side: ['Cadence (steps per minute)', 'Bounce (how much you move up and down)', 'Landing reach: foot landing far out in front (overstriding)', 'Knee drive', 'Posture: leaning back, or folding at the waist', 'Gaze: head dropping to look down', 'Foot strike type (heel, midfoot, forefoot): shown in the report only, since it is an estimate'],
   angled: ['Cadence and bounce only. Move the camera directly behind or beside you for form cues.']
 };
 const SKIPPED = { back: 'Foot strike, knee drive and posture are not coached from behind because the camera cannot see them reliably. Film from the side for those.', side: 'Hip drop, feet crossing and arm swing are not coached from the side. Film from behind for those.', angled: '' };
@@ -656,7 +674,7 @@ function stop() {
 }
 
 // ---------- report ----------
-const FOCUS = [[/cadence/i, 'a slightly quicker cadence'], [/bounced/, 'less bounce'], [/hips dipped/, 'level hips'], [/midline/, 'feet landing under your hips'], [/arms swung/, 'a straight arm swing'], [/out in front/, 'landing under your body'], [/knee drive/, 'a bit more knee drive'], [/leaned back|bent forward/, 'tall posture']];
+const FOCUS = [[/cadence/i, 'a slightly quicker cadence'], [/bounced/, 'less bounce'], [/hips dipped/, 'level hips'], [/midline/, 'feet landing under your hips'], [/arms swung/, 'a straight arm swing'], [/out in front/, 'landing under your body'], [/knee drive/, 'a bit more knee drive'], [/leaned back|folded forward/, 'tall posture, leaning from the ankles'], [/head tended/, 'eyes up on the horizon']];
 const focusOf = t => (FOCUS.find(([r]) => r.test(t)) || [0, 'the first item below'])[1];
 function runCadence(from) { const c = cadSeries.filter(c => c.t >= from && c.cad && c.conf !== 'none').map(c => c.cad); return c.length >= 5 ? Math.round(median(c)) : null; }
 function endRun() {
@@ -668,25 +686,26 @@ function endRun() {
   const cads = C.map(c => c.cad), avgCad = Math.round(median(cads)), atT = Math.round(100 * share(cads, c => c >= target - 1));
   const good = [], work = [], stats = [[mmss(dur), 'total time'], [avgCad, 'typical cadence (steps/min)'], [atT + '%', `of running time at ${target}+`]];
   if (atT >= 70) good.push(`Cadence was at or above ${target} for ${atT}% of your running. Great rhythm.`);
-  else work.push(`Cadence reached ${target}+ for ${atT}% of your running (typical ${avgCad}). Try the metronome, and take slightly shorter, quicker steps.`);
+  else work.push(`Cadence reached ${target}+ for ${atT}% of your running (typical ${avgCad}). Aim to bump it 5 to 8% with quick, light feet. Rehearse with the metronome on easy runs or short strides.`);
   const half = runStart + dur / 2, c1 = C.filter(c => c.t < half).map(c => c.cad), c2 = C.filter(c => c.t >= half).map(c => c.cad);
-  if (c1.length > 20 && c2.length > 20) { const d = median(c2) - median(c1); if (d < -4) work.push(`Cadence dropped by about ${Math.round(-d)} in the second half. That's a common fatigue sign; think quick feet when you get tired.`); else good.push('You held your cadence steady from start to finish.'); }
+  if (c1.length > 20 && c2.length > 20) { const d = median(c2) - median(c1); if (d < -4) work.push(`Cadence dropped by about ${Math.round(-d)} in the second half. That's a common fatigue sign. When you tire, drive your elbows back and let your legs follow. Late-run pickups or hill strides build this.`); else good.push('You held your cadence steady from start to finish.'); }
   const bs = C.map(c => c.bounce).filter(b => b != null);
-  if (bs.length >= 10) { const b = median(bs); stats.push([Math.round(b * 100) + '%', 'bounce (up and down, % of torso)']); if (b > T.bounce) work.push('You bounced a bit more than ideal. Think about running quietly, letting your energy go forward.'); else good.push('Nice smooth running, with very little wasted bounce.'); }
+  if (bs.length >= 10) { const b = median(bs); stats.push([Math.round(b * 100) + '%', 'bounce (up and down, % of torso)']); if (b > T.bounce) work.push('You bounced a bit more than ideal. Run like the ground is hot: quick, quiet feet. Rehearse with warm-up drills and a few late-run pickups.'); else good.push('Nice smooth running, with very little wasted bounce.'); }
   const S = steps.filter(s => s.running);
   const back = S.filter(s => s.view === 'back'), side = S.filter(s => s.view === 'side');
   if (back.length >= 20) {
     const dr = back.filter(s => s.drop != null).map(s => s.drop), cr = back.filter(s => s.cross != null).map(s => s.cross), am = back.filter(s => s.arm != null).map(s => s.arm);
-    if (dr.length >= 20) { const m = median(dr); stats.push([m.toFixed(1) + '°', 'typical hip drop']); (m > T.drop ? work : good).push(m > T.drop ? `Your hips dipped about ${m.toFixed(0)}° on each landing. Single-leg strength work (step-downs, side planks, clamshells) helps a lot.` : 'Your hips stayed nice and level.'); }
+    if (dr.length >= 20) { const m = median(dr); stats.push([m.toFixed(1) + '°', 'typical hip drop']); (m > T.drop ? work : good).push(m > T.drop ? `Your hips dipped about ${m.toFixed(0)}° on each landing. Cue: run quick and light. Pair that with single-leg strength work (step-downs, side planks, clamshells), and practise holding form on strides when you're tired.` : 'Your hips stayed nice and level.'); }
     if (cr.length >= 20) { const f = share(cr, x => x < 0); stats.push([Math.round(f * 100) + '%', 'steps landing across the midline']); (f > T.cross ? work : good).push(f > T.cross ? `About ${Math.round(f * 100)}% of steps landed across your midline. Picture running on two lines, one under each hip.` : 'Your feet landed nicely under your hips without crossing over.'); }
-    if (am.length >= 20) { const f = share(am, x => x < -0.15); (f > T.arm ? work : good).push(f > T.arm ? 'Your arms swung across your body on many steps. Drive your elbows straight back.' : 'Your arm swing stayed straight and relaxed.'); }
+    if (am.length >= 20) { const f = share(am, x => x < -0.15); (f > T.arm ? work : good).push(f > T.arm ? 'Your arms swung across your body on many steps. Drive your elbows straight back and relax your shoulders. Hills and strides are good places to practise.' : 'Your arm swing stayed straight and relaxed.'); }
   }
   if (side.length >= 20) {
     const sh = side.filter(s => s.shin != null).map(s => s.shin), th = side.filter(s => s.thigh != null).map(s => s.thigh), ft = side.filter(s => s.foot != null).map(s => s.foot);
-    if (sh.length >= 10) { const m = median(sh); stats.push([Math.round(m) + '°', 'shin angle at landing']); (m > T.shin ? work : good).push(m > T.shin ? `Your foot tended to land out in front (shin about ${Math.round(m)}° forward). A slightly higher cadence usually fixes this on its own.` : 'You landed close to underneath your body. Lovely.'); }
+    if (sh.length >= 10) { const m = median(sh); stats.push([Math.round(m) + '°', 'shin angle at landing']); (m > T.shin ? work : good).push(m > T.shin ? `Your foot tended to land out in front (shin about ${Math.round(m)}° forward). Land under your hips. Bumping cadence 5 to 8% usually fixes this on its own. Rehearse with the metronome on easy runs or short strides.` : 'You landed close to underneath your body. Lovely.'); }
     if (th.length >= 10) { const m = median(th); stats.push([Math.round(m) + '°', 'knee drive (thigh angle)']); (m < T.thigh ? work : good).push(m < T.thigh ? 'Your knee drive was on the low side. Light A-skips or high knees in your warm-up can help.' : 'Good knee drive.'); }
     if (ft.length >= 10) { const h = share(ft, x => x > 10), f = share(ft, x => x < -3), mf = 1 - h - f; const type = h >= mf && h >= f ? 'heel' : f > mf ? 'forefoot' : 'midfoot'; stats.push([type, 'foot strike (estimate)']); good.push(`Foot strike looked mostly ${type} (estimate: ${Math.round(h * 100)}% heel, ${Math.round(mf * 100)}% midfoot, ${Math.round(f * 100)}% forefoot). Any strike is fine when the foot lands under you.`); }
-    const ln = leanBuf.map(l => l.v); if (ln.length >= 60) { const m = median(ln); (m < T.back || m > T.hunch ? work : good).push(m < T.back ? 'You leaned back a little. Run tall with a slight forward lean from the ankles.' : m > T.hunch ? 'You were bent forward a bit. Lift your chest and run tall.' : 'Tall, relaxed posture.'); }
+    const ln = leanAll; if (ln.length >= 60) { const m = median(ln); (m < T.back || m > T.hunch ? work : good).push(m < T.back ? 'You leaned back a little. Run tall with a slight forward lean from the ankles. Practise on easy days.' : m > T.hunch ? 'You folded forward at the waist a bit. Lean from the ankles, not the waist, with your chest toward the horizon. Practise on easy days and add trunk endurance work (planks, bird dogs).' : 'Tall, relaxed posture.'); }
+    if (gazeAll.length >= 60) { const m = median(gazeAll); (m > T.gaze ? work : good).push(m > T.gaze ? 'Your head tended to drop to look down. Eyes up, on a point on the horizon. Practise on easy and recovery runs.' : 'Eyes up and neck relaxed.'); }
   }
   const verdict = work.length === 0 ? 'Beautiful run' : work.length === 1 ? 'Strong run' : 'Good run, with a couple of things to try';
   const esc = x => String(x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
