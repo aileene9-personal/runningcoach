@@ -23,6 +23,8 @@ video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain
 .cue{position:absolute;left:16px;right:16px;bottom:16px;padding:12px 16px;border-radius:10px;background:rgba(0,0,0,.6);font-size:22px;font-weight:700;text-align:center;transition:background .2s}
 .cue.tip{background:rgba(255,179,91,.9);color:#111}.cue.good{background:rgba(125,220,138,.9);color:#111}.cue.info{background:rgba(94,224,200,.9);color:#111}
 .cue[hidden]{display:none}
+.hint{position:absolute;left:50%;top:12px;transform:translateX(-50%);max-width:60%;padding:4px 10px;border-radius:8px;background:rgba(0,0,0,.55);color:var(--ink);font-size:13px;text-align:center}
+button:disabled{opacity:.4;cursor:default}
 .big{position:absolute;top:12px;left:16px;font-size:64px;font-weight:800;line-height:1;color:var(--hi);text-shadow:0 2px 12px #000}
 .big small{display:block;font-size:14px;font-weight:500;color:var(--ink)}
 .clock{position:absolute;top:12px;right:16px;text-align:right;font-size:26px;font-weight:800;line-height:1.1;text-shadow:0 2px 12px #000}
@@ -76,6 +78,7 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <div class="big" id="big">–<small>steps / min</small></div>
       <div class="clock" id="clock">0:00<small id="phase">Ready</small></div>
       <div class="cue" id="cue">Press Start</div>
+      <div class="hint" id="hint" hidden></div>
       <div class="splash" id="splash"><div>
         <p><strong>Set up:</strong> put your phone on a tripod or shelf 2 to 3 metres behind you or beside the treadmill, so it sees you from head to feet. Turn it sideways if it fits better. If only your hips, legs and feet fit, it still works, with fewer cues.</p>
         <p class="mute">Turn your volume up or wear headphones. I'll check in about every 25 seconds, one cue at a time.</p>
@@ -208,6 +211,7 @@ function showCue(text, cls) {
   cueEl.textContent = text; cueEl.className = 'cue ' + (cls || '');
   clearTimeout(cueTimer); cueTimer = setTimeout(() => { cueEl.className = 'cue'; }, 4000);
 }
+function setHint(t) { const h = $('hint'); if (h.textContent !== t) h.textContent = t; h.hidden = !t || clockStarted; }
 function voices() { return ('speechSynthesis' in window ? speechSynthesis.getVoices() : []).filter(v => /^en/i.test(v.lang)); }
 function fillVoices() {
   const sel = $('optVoiceName'), cur = saved.optVoiceName || sel.value, list = voices();
@@ -387,11 +391,11 @@ function analyse(raw, t) {
   if (!legs.every(seen)) {
     lostSince = lostSince || t; stance = null; acc = null;
     const msg = !feet.every(seen) ? "I can't see your feet. Move the camera back or tilt it down so your feet are in the picture." : "I can't see your hips and legs clearly. Move the camera back a little.";
-    if (!clockStarted) { if (t - lostSince > 1500 && !busy()) showCue(msg, 'tip'); } // before the run: on screen only, no talking
+    if (!clockStarted) { if (t - lostSince > 1500) setHint(!feet.every(seen) ? 'Feet out of view' : 'Hips and legs not clear'); } // before the run: small hint only, no talking
     else if (t - lostSince > 3000 && !busy() && t - (lastCued.frame || -1e9) > 30000) { lastCued.frame = t; say(msg, { cls: 'tip' }); }
     return;
   }
-  lostSince = 0;
+  lostSince = 0; setHint('');
   if (!upper) { legsOnlySince = legsOnlySince || t; if (clockStarted && t - legsOnlySince > 5000 && !legsOnlySaid && !busy()) { legsOnlySaid = true; say("I can only see your legs, so I'll coach cadence and leg form. Include your shoulders to get posture and arm cues too.", { cls: 'info' }); } }
   else legsOnlySince = 0;
   const hipM = mid(P[23], P[24]), shM = mid(P[11], P[12]);
@@ -627,7 +631,7 @@ function loop() {
     const res = landmarker.detectForVideo(video, now);
     const lm = res.landmarks && res.landmarks[0];
     draw(lm);
-    if (paused) {} else if (lm) analyse(lm, now); else { trackPct = 0; $('mVis').style.width = '0%'; $('vVis').textContent = '0%'; }
+    if (paused) {} else if (lm) analyse(lm, now); else { trackPct = 0; if (!clockStarted) setHint('Step into view'); $('mVis').style.width = '0%'; $('vVis').textContent = '0%'; }
   }
   workoutTick(now); if (!paused) { coachTick(now); metronome(now); }
   if (fileMode && video.ended) { endRun(); return; }
@@ -665,7 +669,7 @@ function begin() {
 // step 2: a run session (clock, workout, coaching, report)
 function startSession(t, auto) {
   if (!running || clockStarted) return;
-  resetRun(); $('report').hidden = true;
+  resetRun(); $('report').hidden = true; setHint('');
   clockStarted = true; paused = false; pausedTotal = 0; autoArmed = false;
   sessionStart = t; runStart = auto ? t - 5000 : t; nextSlot = t + 20000; lastPriority = t;
   setButtons();
