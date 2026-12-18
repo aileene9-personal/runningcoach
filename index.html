@@ -306,7 +306,7 @@ let landmarker = null, stream = null, running = false, lastVideoTime = -1, runSt
 let sessionStart = 0, autoArmed = true, clockStarted = false, paused = false, pausedAt = 0, pausedTotal = 0;
 let sm = null, torsoE = 0, ratioE = null, view = 'angled', tiltBase = null, sideEma = 0, dirE = 0;
 let frames = [], steps = [], cadSeries = [], leanBuf = [], gazeBuf = [], leanAll = [], gazeAll = [];
-let lastSmT = 0, upper = true, legsOnlySince = 0, legsOnlySaid = false;
+let lastSmT = 0, sessionRan = false, upper = true, legsOnlySince = 0, legsOnlySaid = false;
 let stance = null, stepStart = 0, acc = null, lastFrameT = 0, lastCadT = 0, lostSince = 0, trackPct = 0;
 let isRunning = false, runningSince = 0, notRunningSaid = false, lastPriority = 0, nextSlot = 0;
 const lastCued = {}, pendingPraise = {}, cueCount = {}; let lastPositive = 0, lastFocusPraise = 0, lastDetect = 0;
@@ -327,7 +327,7 @@ function resetTracking() {
 }
 // run-session state: reset each time a run starts
 function resetRun() {
-  steps = []; cadSeries = cadSeries.slice(-8); leanAll = []; gazeAll = []; notRunningSaid = false; lastPositive = 0; legsOnlySaid = false;
+  sessionRan = false; steps = []; cadSeries = cadSeries.slice(-8); leanAll = []; gazeAll = []; notRunningSaid = false; lastPositive = 0; legsOnlySaid = false;
   for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k]; for (const k in cueCount) delete cueCount[k]; lastFocusPraise = 0;
   cueLog.length = 0; renderCues(); quietUntil = 0; phaseIdx = -1; warned = -1; lastTimeCheck = 0; buildPhases();
   $('report').hidden = true;
@@ -364,12 +364,12 @@ function periodicity(w, key, minP, maxP) {
 
 function computeCadence(t) {
   const w = frames.filter(f => f.t >= t - 6000);
-  const a = periodicity(w, 'hipY', 270, 520), b = periodicity(w, 'ankD', 540, 1040);
+  const wf = w.filter(f => f.ankD != null), a = periodicity(w, 'hipY', 270, 520), b = wf.length > w.length * 0.8 ? periodicity(wf, 'ankD', 540, 1040) : null;
   const cA = a && 60000 / a.period, cB = b && 120000 / b.period;
   let cad = null, conf = 'none';
   if (a && b && Math.abs(cA - cB) / cB < 0.06 && Math.max(a.r, b.r) > 0.4) { cad = (cA * a.r + cB * b.r) / (a.r + b.r); conf = 'high'; }
   else if (b && b.r > 0.6) { cad = cB; conf = b.r > 0.75 ? 'high' : 'med'; }
-  else if (a && a.r > 0.6) { cad = cA; conf = 'med'; }
+  else if (a && a.r > 0.6) { cad = cA; conf = a.r > 0.75 ? 'high' : 'med'; }
   const bounce = a && share(w, f => f.upper) > 0.8 ? a.amp : null; // only trust bounce with a full-body scale
   const ok = cad && cad >= 130 && cad <= 230 && (bounce == null || bounce > 0.04);
   cadSeries.push({ t, cad: ok ? cad : null, conf: ok ? conf : 'none', bounce: ok ? bounce : null, view });
@@ -377,7 +377,8 @@ function computeCadence(t) {
     if (!isRunning) { isRunning = true; runningSince = t; nextSlot = Math.max(nextSlot, t + 20000); }
     if (!clockStarted && autoArmed && opt('optAuto') && running) startSession(t, true);
   }
-  else if (isRunning && !cadSeries.slice(-6).some(c => c.cad)) { isRunning = false; autoArmed = true; }
+  else if (isRunning && !cadSeries.slice(-12).some(c => c.cad)) { isRunning = false; autoArmed = true; }
+  if (ok && clockStarted) sessionRan = true;
   $('big').firstChild.nodeValue = ok ? Math.round(cad) : '–';
 }
 
@@ -401,17 +402,23 @@ function analyse(raw, t) {
   const P = sm;
   // a point counts only if the model is confident AND it is inside the picture
   const seen = i => P[i].v > 0.5 && P[i].y > 0.01 && P[i].y < 0.99;
-  const legs = [23, 24, 25, 26, 27, 28], feet = [27, 28];
+  const legs = [23, 24, 25, 26, 27, 28], core = [23, 24, 25, 26], feet = [27, 28];
   upper = seen(11) && seen(12);
+  const feetOk = feet.every(seen);
   trackPct = legs.reduce((a, i) => a + (seen(i) ? 1 : 0), 0) / legs.length * (upper ? 1 : 0.7);
-  if (!legs.every(seen)) {
+  // feet dipping out of the bottom of the frame is common on a treadmill: keep counting cadence from the hips,
+  // and only mention it if the feet stay out of view for a while
+  const frameTip = (bad, msg, hint) => {
+    if (!clockStarted) { if (t - lostSince > 1500) setHint(hint); }
+    else if (t - lostSince > 8000 && !busy() && t - (lastCued.frame || -1e9) > 45000) { lastCued.frame = t; say(msg, { cls: 'tip' }); }
+  };
+  if (!core.every(seen)) {
     lostSince = lostSince || t; stance = null; acc = null;
-    const msg = !feet.every(seen) ? "I can't see your feet. Move the camera back or tilt it down so your feet are in the picture." : "I can't see your hips and legs clearly. Move the camera back a little.";
-    if (!clockStarted) { if (t - lostSince > 1500) setHint(!feet.every(seen) ? 'Feet out of view' : 'Hips and legs not clear'); } // before the run: small hint only, no talking
-    else if (t - lostSince > 6000 && !busy() && t - (lastCued.frame || -1e9) > 30000) { lastCued.frame = t; say(msg, { cls: 'tip' }); }
+    frameTip(true, "I can't see your hips and legs clearly. Move the camera back a little.", 'Hips and legs not clear');
     return;
   }
-  lostSince = 0; setHint('');
+  if (!feetOk) { lostSince = lostSince || t; stance = null; acc = null; frameTip(true, "I can't see your feet. Move the camera back or tilt it down so your feet are in the picture.", 'Feet out of view'); }
+  else { lostSince = 0; setHint(''); }
   if (!upper) { legsOnlySince = legsOnlySince || t; if (clockStarted && t - legsOnlySince > 5000 && !legsOnlySaid && !busy()) { legsOnlySaid = true; say("I can only see your legs, so I'll coach cadence and leg form. Include your shoulders to get posture and arm cues too.", { cls: 'info' }); } }
   else legsOnlySince = 0;
   const hipM = mid(P[23], P[24]), shM = mid(P[11], P[12]);
@@ -421,7 +428,7 @@ function analyse(raw, t) {
   const hipW = Math.abs(P[23].x - P[24].x);
   ratioE = ratioE == null ? hipW / torsoE : ratioE + 0.03 * (hipW / torsoE - ratioE);
   updateView();
-  const ankD = (P[27].y - P[28].y) / torsoE;
+  const ankD = feetOk ? (P[27].y - P[28].y) / torsoE : null;
   const tilt = deg(Math.atan2(P[24].y - P[23].y, hipW || 1e-6));
   tiltBase = tiltBase == null ? tilt : tiltBase + 0.01 * (tilt - tiltBase);
   const visSide = s => ['h', 'k', 'a', 's'].reduce((a, k) => a + P[SIDE[s][k]].v, 0);
@@ -440,9 +447,11 @@ function analyse(raw, t) {
   }
 
   // stance = the foot lower in the image; a switch marks a new step
-  let ns = stance; if (ankD > 0.06) ns = 'L'; else if (ankD < -0.06) ns = 'R';
-  if (ns !== stance) onSwitch(ns, t, near, dir);
-  if (acc && stance) accumulate(P, near, dir);
+  if (feetOk) {
+    let ns = stance; if (ankD > 0.06) ns = 'L'; else if (ankD < -0.06) ns = 'R';
+    if (ns !== stance) onSwitch(ns, t, near, dir);
+    if (acc && stance) accumulate(P, near, dir);
+  }
 
   if (t - lastCadT >= 1000) {
     lastCadT = t; computeCadence(t); updateMeters(t);
@@ -555,7 +564,7 @@ function coachTick(t) {
   const gap = opt('optGap') * 1000; nextSlot = t + gap;
   if (busy() || t - lastPriority < 8000) return;
   if (!isRunning) {
-    if (!notRunningSaid && t - sessionStart > 45000 && trackPct > 0.5) { notRunningSaid = true; say("I'll start coaching once you're running at a steady pace.", {}); }
+    if (!notRunningSaid && !sessionRan && t - sessionStart > 45000 && trackPct > 0.5) { notRunningSaid = true; say("I'll start coaching once you're running at a steady pace.", {}); }
     return;
   }
   if (t - runningSince < 15000) return;
