@@ -77,7 +77,7 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <div class="clock" id="clock">0:00<small id="phase">Ready</small></div>
       <div class="cue" id="cue">Press Start</div>
       <div class="splash" id="splash"><div>
-        <p><strong>Set up:</strong> put your phone on a tripod or shelf 2 to 3 metres behind you or beside the treadmill, so it sees you from head to feet. Turn it sideways if it fits better.</p>
+        <p><strong>Set up:</strong> put your phone on a tripod or shelf 2 to 3 metres behind you or beside the treadmill, so it sees you from head to feet. Turn it sideways if it fits better. If only your hips, legs and feet fit, it still works, with fewer cues.</p>
         <p class="mute">Turn your volume up or wear headphones. I'll check in about every 25 seconds, one cue at a time.</p>
         <div class="row" style="justify-content:center"><button id="start">Start camera</button><button class="alt" id="fileBtn">Analyse a video</button></div>
         <input type="file" id="file" accept="video/*" hidden>
@@ -289,6 +289,7 @@ function workoutTick(now) {
 let landmarker = null, stream = null, running = false, lastVideoTime = -1, runStart = 0, fileMode = false;
 let sm = null, torsoE = 0, ratioE = null, view = 'angled', tiltBase = null, sideEma = 0, dirE = 0;
 let frames = [], steps = [], cadSeries = [], leanBuf = [];
+let upper = true, legsOnlySince = 0, legsOnlySaid = false;
 let stance = null, stepStart = 0, acc = null, lastFrameT = 0, lastCadT = 0, lostSince = 0, trackPct = 0;
 let isRunning = false, runningSince = 0, notRunningSaid = false, lastPriority = 0, nextSlot = 0;
 const lastCued = {}, pendingPraise = {}; let lastPositive = 0;
@@ -296,7 +297,7 @@ const lastCued = {}, pendingPraise = {}; let lastPositive = 0;
 function resetRun() {
   sm = null; torsoE = 0; ratioE = null; tiltBase = null; sideEma = 0; dirE = 0;
   frames = []; steps = []; cadSeries = []; leanBuf = []; stance = null; acc = null; lastCadT = 0; lostSince = 0;
-  isRunning = false; runningSince = 0; notRunningSaid = false; lastPositive = 0;
+  isRunning = false; runningSince = 0; notRunningSaid = false; lastPositive = 0; legsOnlySince = 0; legsOnlySaid = false;
   for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k];
   cueLog.length = 0; renderCues(); quietUntil = 0; phaseIdx = -1; warned = -1; lastTimeCheck = 0; buildPhases();
   $('report').hidden = true;
@@ -339,7 +340,7 @@ function computeCadence(t) {
   if (a && b && Math.abs(cA - cB) / cB < 0.06 && Math.max(a.r, b.r) > 0.4) { cad = (cA * a.r + cB * b.r) / (a.r + b.r); conf = 'high'; }
   else if (b && b.r > 0.6) { cad = cB; conf = b.r > 0.75 ? 'high' : 'med'; }
   else if (a && a.r > 0.6) { cad = cA; conf = 'med'; }
-  const bounce = a ? a.amp : null;
+  const bounce = a && share(w, f => f.upper) > 0.8 ? a.amp : null; // only trust bounce with a full-body scale
   const ok = cad && cad >= 130 && cad <= 230 && (bounce == null || bounce > 0.04);
   cadSeries.push({ t, cad: ok ? cad : null, conf: ok ? conf : 'none', bounce: ok ? bounce : null, view });
   if (ok) { if (!isRunning) { isRunning = true; runningSince = t; nextSlot = Math.max(nextSlot, t + 20000); } }
@@ -363,16 +364,26 @@ function analyse(raw, t) {
   lastFrameT = t;
   sm = sm ? sm.map((p, i) => ({ x: p.x + 0.6 * (cur[i].x - p.x), y: p.y + 0.6 * (cur[i].y - p.y), v: p.v + 0.3 * (cur[i].v - p.v) })) : cur;
   const P = sm;
-  const core = [11, 12, 23, 24, 25, 26, 27, 28];
-  trackPct = core.reduce((a, i) => a + P[i].v, 0) / core.length;
-  if (trackPct < 0.5) {
+  // a point counts only if the model is confident AND it is inside the picture
+  const seen = i => P[i].v > 0.5 && P[i].y > 0.01 && P[i].y < 0.99;
+  const legs = [23, 24, 25, 26, 27, 28], feet = [27, 28];
+  upper = seen(11) && seen(12);
+  trackPct = legs.reduce((a, i) => a + (seen(i) ? 1 : 0), 0) / legs.length * (upper ? 1 : 0.7);
+  if (!legs.every(seen)) {
     lostSince = lostSince || t; stance = null; acc = null;
-    if (t - lostSince > 3000 && !busy() && t - (lastCued.frame || -1e9) > 30000) { lastCued.frame = t; say("I can't quite see all of you. Make sure your head and feet are in the frame.", { cls: 'tip' }); }
+    if (t - lostSince > 3000 && !busy() && t - (lastCued.frame || -1e9) > 30000) {
+      lastCued.frame = t;
+      say(!feet.every(seen) ? "I can't see your feet. Move the camera back or tilt it down so your feet are in the picture." : "I can't see your hips and legs clearly. Move the camera back a little.", { cls: 'tip' });
+    }
     return;
   }
   lostSince = 0;
+  if (!upper) { legsOnlySince = legsOnlySince || t; if (t - legsOnlySince > 5000 && !legsOnlySaid && !busy()) { legsOnlySaid = true; say("I can only see your legs, so I'll coach cadence and leg form. Include your shoulders to get posture and arm cues too.", { cls: 'info' }); } }
+  else legsOnlySince = 0;
   const hipM = mid(P[23], P[24]), shM = mid(P[11], P[12]);
-  const torso = dist(hipM, shM); torsoE = torsoE ? torsoE + 0.05 * (torso - torsoE) : torso;
+  // body scale: shoulder-to-hip when visible, otherwise thigh length (about 0.83 of torso)
+  const thigh = (dist(P[23], P[25]) + dist(P[24], P[26])) / 2;
+  const torso = upper ? dist(hipM, shM) : thigh * 1.2; torsoE = torsoE ? torsoE + 0.05 * (torso - torsoE) : torso;
   const hipW = Math.abs(P[23].x - P[24].x);
   ratioE = ratioE == null ? hipW / torsoE : ratioE + 0.03 * (hipW / torsoE - ratioE);
   updateView();
@@ -384,9 +395,9 @@ function analyse(raw, t) {
   const near = sideEma >= 0 ? 'L' : 'R', N = SIDE[near];
   dirE += 0.05 * (Math.sign(P[N.to].x - P[N.he].x) - dirE);
   const dir = dirE >= 0 ? 1 : -1;
-  frames.push({ t, hipY: hipM.y / torsoE, ankD, P, dir });
+  frames.push({ t, hipY: hipM.y / torsoE, ankD, P, dir, upper });
   while (frames.length && frames[0].t < t - 8000) frames.shift();
-  if (view === 'side') {
+  if (view === 'side' && upper) {
     leanBuf.push({ t, v: deg(Math.atan2((P[N.s].x - P[N.h].x) * dir, P[N.h].y - P[N.s].y)) });
     while (leanBuf.length && leanBuf[0].t < t - 20000) leanBuf.shift();
   }
@@ -421,7 +432,7 @@ function accumulate(P, near, dir) {
     const dev = deg(Math.atan2(P[24].y - P[23].y, hipW)) - tiltBase;
     acc.drop = Math.max(acc.drop, stance === 'L' ? dev : -dev);
     const shW = Math.abs(P[11].x - P[12].x), sm2 = (P[11].x + P[12].x) / 2;
-    for (const s of ['L', 'R']) { const W = P[SIDE[s].w], Sh = P[SIDE[s].s]; if (W.v > 0.5 && shW > 0) acc.arm = Math.min(acc.arm, (W.x - sm2) * Math.sign(Sh.x - sm2) / shW); }
+    if (upper) for (const s of ['L', 'R']) { const W = P[SIDE[s].w], Sh = P[SIDE[s].s]; if (W.v > 0.5 && shW > 0) acc.arm = Math.min(acc.arm, (W.x - sm2) * Math.sign(Sh.x - sm2) / shW); }
   } else if (view === 'side') {
     const swing = stance === 'L' ? 'R' : 'L';
     if (swing === near) { const S = SIDE[swing]; acc.thigh = Math.max(acc.thigh, deg(Math.atan2((P[S.k].x - P[S.h].x) * dir, P[S.k].y - P[S.h].y))); }
