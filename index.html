@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Running form coach</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#121211;--ink:#f3f3f0;--mute:#a4a49e;--panel:#1d1d1b;--line:#33332f;--hi:#5ee0c8;--good:#7ddc8a;--bad:#ffb35b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:baseline;justify-content:space-between;padding:16px 20px;max-width:1280px;margin:auto}
+h1{font-size:28px;line-height:1.05;margin:0;font-weight:800}
+header p{margin:0;color:var(--mute);font-size:14px}
+main{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;padding:0 20px 24px;max-width:1280px;margin:auto}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){header{padding:12px 14px}h1{font-size:24px}main{padding:0 10px 20px;gap:12px}.stage{border-radius:10px}
+.big{font-size:44px;top:8px;left:10px}.clock{font-size:18px;top:8px;right:10px}.cue{font-size:18px;left:8px;right:8px;bottom:8px;padding:10px}.splash p{font-size:15px}}
+.stage{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:var(--ar,16/9);max-height:80vh;max-height:80dvh;margin:auto;min-height:320px}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.mirror video,.mirror canvas{transform:scaleX(-1)}
+.cue{position:absolute;left:16px;right:16px;bottom:16px;padding:12px 16px;border-radius:10px;background:rgba(0,0,0,.6);font-size:22px;font-weight:700;text-align:center;transition:background .2s}
+.cue.tip{background:rgba(255,179,91,.9);color:#111}.cue.good{background:rgba(125,220,138,.9);color:#111}.cue.info{background:rgba(94,224,200,.9);color:#111}
+.cue[hidden]{display:none}
+.big{position:absolute;top:12px;left:16px;font-size:64px;font-weight:800;line-height:1;color:var(--hi);text-shadow:0 2px 12px #000}
+.big small{display:block;font-size:14px;font-weight:500;color:var(--ink)}
+.clock{position:absolute;top:12px;right:16px;text-align:right;font-size:26px;font-weight:800;line-height:1.1;text-shadow:0 2px 12px #000}
+.clock small{display:block;font-size:14px;font-weight:500}
+.splash{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;background:#000;overflow-y:auto}
+.splash div{max-width:460px}
+aside{display:grid;gap:12px;align-content:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.card h2{font-size:16px;margin:0 0 8px}
+button{font:inherit;font-weight:700;min-height:44px;padding:0 18px;border-radius:10px;border:0;background:var(--hi);color:#111;cursor:pointer}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--hi);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+[hidden]{display:none!important}
+label{display:flex;gap:10px;align-items:center;min-height:36px}
+.grid2 label{flex-wrap:wrap}
+input[type=checkbox]{width:20px;height:20px;accent-color:var(--hi)}
+input[type=number]{width:4.5em}
+select,input[type=number]{font:inherit;font-size:16px;min-height:40px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:0 8px}
+select{max-width:100%}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 12px}
+.meter{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.5em;gap:8px;align-items:center;font-size:14px;margin:6px 0}
+.bar{height:10px;background:var(--line);border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--hi);width:0;transition:width .3s}
+.meter.warn .bar i{background:var(--bad)}.meter.ok .bar i{background:var(--good)}
+ul{margin:0;padding-left:18px;font-size:14px;color:var(--mute)}
+#cues li{color:var(--ink)}
+.mute{color:var(--mute);font-size:14px}
+.tag{font-size:12px;padding:1px 6px;border-radius:6px;background:var(--line);color:var(--ink);margin-left:4px;white-space:nowrap}
+#report{grid-column:1/-1;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px}
+#report[hidden]{display:none}
+#report h2{font-size:30px;line-height:1.05;margin:0 0 4px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin:16px 0}
+.stats div{background:var(--bg);border-radius:10px;padding:10px 12px}.stats b{display:block;font-size:28px;color:var(--hi);line-height:1.1}.stats span{font-size:13px;color:var(--mute)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+.cols h3{font-size:17px;margin:0 0 6px}.cols ul{color:var(--ink);font-size:15px}.cols li{margin-bottom:6px}
+.good h3{color:var(--good)}.bad h3{color:var(--bad)}
+svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Running form coach</h1>
+  <p>Treadmill, filmed from behind or the side. Everything runs on this device; no video leaves it.</p>
+</header>
+<main>
+  <section id="report" hidden aria-live="polite"></section>
+  <section>
+    <div class="stage" id="stage">
+      <video id="video" playsinline muted></video>
+      <canvas id="canvas"></canvas>
+      <div class="big" id="big">–<small>steps / min</small></div>
+      <div class="clock" id="clock">0:00<small id="phase">Ready</small></div>
+      <div class="cue" id="cue">Press Start</div>
+      <div class="splash" id="splash"><div>
+        <p><strong>Set up:</strong> put your phone on a tripod or shelf 2 to 3 metres behind you or beside the treadmill, so it sees you from head to feet. Turn it sideways if it fits better.</p>
+        <p class="mute">Turn your volume up or wear headphones. I'll check in about every 25 seconds, one cue at a time.</p>
+        <div class="row" style="justify-content:center"><button id="start">Start camera</button><button class="alt" id="fileBtn">Analyse a video</button></div>
+        <input type="file" id="file" accept="video/*" hidden>
+        <p class="mute" id="status"></p>
+      </div></div>
+    </div>
+  </section>
+  <aside>
+    <div class="card">
+      <h2>Live form <span class="tag" id="viewTag">view: –</span></h2>
+      <div id="meters"></div>
+      <div class="meter"><span>Tracking</span><div class="bar"><i id="mVis"></i></div><span id="vVis">–</span></div>
+      <div class="row" style="margin-top:8px"><button id="end">End run and get report</button><button class="alt" id="stop">Stop camera</button></div>
+    </div>
+    <div class="card">
+      <h2>Coaching</h2>
+      <div class="grid2">
+        <label>Camera position <select id="optView" data-save><option value="auto" selected>Auto detect</option><option value="back">Behind me</option><option value="side">Beside me</option></select></label>
+        <label>Camera <select id="optCam" data-save><option value="user">Front (selfie)</option><option value="environment" selected>Back (main)</option></select></label>
+        <label>Target cadence <input type="number" id="optTarget" value="165" min="130" max="210" data-save></label>
+        <label>Check in every <select id="optGap" data-save><option value="20">20 s</option><option value="25" selected>25 s</option><option value="30">30 s</option><option value="45">45 s</option></select></label>
+        <label>Sensitivity <select id="optSens" data-save><option value="gentle">Gentle</option><option value="normal" selected>Normal</option></select></label>
+        <label>Voice <select id="optVoiceName" data-save><option value="">Default</option></select></label>
+      </div>
+      <label><input type="checkbox" id="optVoice" checked data-save> Speak cues out loud</label>
+      <label><input type="checkbox" id="optShow" checked data-save> Also show cues on screen</label>
+      <label><input type="checkbox" id="optMetro" data-save> Soft metronome at target cadence (pauses while I talk)</label>
+      <div class="row"><button class="alt" id="test">Test voice</button></div>
+    </div>
+    <div class="card">
+      <h2>Workout</h2>
+      <label>Type <select id="optMode" data-save><option value="steady" selected>Steady run</option><option value="intervals">Intervals</option></select></label>
+      <div id="steadyOpts" class="grid2">
+        <label>Length (min, 0 = open) <input type="number" id="optDur" value="0" min="0" max="240" data-save></label>
+        <label>Time check every (min) <input type="number" id="optCheck" value="5" min="0" max="60" data-save></label>
+      </div>
+      <div id="intOpts" class="grid2" hidden>
+        <label>Warm-up (min) <input type="number" id="optWarm" value="5" min="0" max="60" data-save></label>
+        <label>Hard (min) <input type="number" id="optWork" value="3" min="0.5" max="30" step="0.5" data-save></label>
+        <label>Easy (min) <input type="number" id="optRest" value="2" min="0.5" max="30" step="0.5" data-save></label>
+        <label>Rounds <input type="number" id="optRounds" value="5" min="1" max="30" data-save></label>
+        <label>Cool-down (min) <input type="number" id="optCool" value="5" min="0" max="60" data-save></label>
+      </div>
+      <p class="mute">I'll tell you 10 seconds before each hard section so you have time to change the treadmill speed.</p>
+    </div>
+    <div class="card">
+      <h2>What it coaches from this view</h2>
+      <ul id="checks"></ul>
+    </div>
+    <div class="card">
+      <h2>Cues so far</h2>
+      <ul id="cues"><li class="mute">None yet.</li></ul>
+    </div>
+  </aside>
+</main>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
+const cueEl = $('cue');
+const deg = r => r * 180 / Math.PI;
+const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const median = a => { if (!a.length) return NaN; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const avg = a => a.reduce((x, y) => x + y, 0) / (a.length || 1);
+const share = (a, f) => a.length ? a.filter(f).length / a.length : 0;
+const mmss = ms => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const pick = a => a[Math.floor(Math.random() * a.length)];
+
+// ---------- settings ----------
+const saved = JSON.parse(localStorage.getItem('runcoach') || '{}');
+document.querySelectorAll('[data-save]').forEach(el => {
+  if (el.id in saved) { if (el.type === 'checkbox') el.checked = saved[el.id]; else el.value = saved[el.id]; }
+  el.addEventListener('change', () => { saved[el.id] = el.type === 'checkbox' ? el.checked : el.value; localStorage.setItem('runcoach', JSON.stringify(saved)); syncUI(); });
+});
+const opt = id => { const el = $(id); return el.type === 'checkbox' ? el.checked : el.type === 'number' ? parseFloat(el.value) || 0 : el.value; };
+function syncUI() {
+  $('intOpts').hidden = opt('optMode') !== 'intervals';
+  $('steadyOpts').hidden = opt('optMode') === 'intervals';
+  if (!running) buildPhases();
+}
+// thresholds are deliberately conservative: only cue what the camera can see reliably
+const TH = {
+  gentle: { drop: 10, cross: 0.6, arm: 0.6, bounce: 0.28, shin: 20, thigh: 20, back: -4, hunch: 22 },
+  normal: { drop: 8, cross: 0.5, arm: 0.5, bounce: 0.24, shin: 16, thigh: 25, back: -2, hunch: 18 }
+};
+
+// ---------- voice: one cue at a time, never overlapping ----------
+let clock = () => performance.now();
+const Q = []; let talking = false, quietUntil = 0, talkTimer = 0;
+const cueLog = [];
+function say(text, { priority = false, cls = 'info' } = {}) {
+  const item = { text, cls };
+  if (priority) Q.unshift(item); else { if (Q.length >= 2) return; Q.push(item); }
+  pump();
+}
+function pump() {
+  if (talking || !Q.length) return;
+  const now = clock();
+  if (now < quietUntil) { setTimeout(pump, quietUntil - now + 10); return; }
+  const it = Q.shift(); talking = true;
+  showCue(it.text, it.cls);
+  if (running) { cueLog.push({ at: clock() - runStart, text: it.text }); renderCues(); }
+  const words = it.text.split(/\s+/).length;
+  const synth = 'speechSynthesis' in window && opt('optVoice');
+  if (!synth) { talkTimer = setTimeout(done, 1500 + words * 300); return; }
+  const u = new SpeechSynthesisUtterance(it.text);
+  u.rate = 0.98; u.pitch = 1;
+  const v = voices().find(v => v.name === opt('optVoiceName')); if (v) u.voice = v;
+  u.onend = u.onerror = done;
+  // some browsers never fire onend; fall back to an estimate, but wait while still speaking
+  const fallback = () => { if (speechSynthesis.speaking) talkTimer = setTimeout(fallback, 300); else done(); };
+  talkTimer = setTimeout(fallback, 2000 + words * 450);
+  speechSynthesis.resume(); speechSynthesis.speak(u);
+}
+function done() {
+  if (!talking) return;
+  talking = false; clearTimeout(talkTimer);
+  quietUntil = clock() + 900; setTimeout(pump, 920);
+}
+const busy = () => talking || Q.length > 0;
+let cueTimer;
+function showCue(text, cls) {
+  cueEl.hidden = !opt('optShow') && running;
+  cueEl.textContent = text; cueEl.className = 'cue ' + (cls || '');
+  clearTimeout(cueTimer); cueTimer = setTimeout(() => { cueEl.className = 'cue'; }, 4000);
+}
+function voices() { return ('speechSynthesis' in window ? speechSynthesis.getVoices() : []).filter(v => /^en/i.test(v.lang)); }
+function fillVoices() {
+  const sel = $('optVoiceName'), cur = saved.optVoiceName || sel.value, list = voices();
+  if (!list.length) return;
+  sel.textContent = ''; sel.append(new Option('Default', ''));
+  for (const v of list) sel.append(new Option(v.name + (v.localService ? '' : ' (online)'), v.name));
+  const pref = list.find(v => /samantha|ava|serena|google us english|natural|premium|enhanced/i.test(v.name));
+  sel.value = list.some(v => v.name === cur) ? cur : pref ? pref.name : '';
+}
+if ('speechSynthesis' in window) { fillVoices(); speechSynthesis.addEventListener?.('voiceschanged', fillVoices); }
+function renderCues() {
+  const ul = $('cues'); ul.textContent = '';
+  cueLog.slice(-8).reverse().forEach(c => { const li = document.createElement('li'); li.textContent = mmss(c.at) + '  ' + c.text; ul.appendChild(li); });
+}
+
+// ---------- metronome ----------
+let audio = null, nextBeat = 0;
+function metronome(now) {
+  if (!opt('optMetro') || !running) return;
+  if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+  const period = 60000 / Math.max(120, opt('optTarget'));
+  if (now < nextBeat) return;
+  nextBeat = Math.max(nextBeat + period, now);
+  if (talking) return;
+  const o = audio.createOscillator(), g = audio.createGain(), t0 = audio.currentTime;
+  o.frequency.value = 1100; g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.18, t0 + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.05);
+  o.connect(g).connect(audio.destination); o.start(t0); o.stop(t0 + 0.06);
+}
+
+// ---------- workout phases ----------
+let phases = [], phaseIdx = -1, warned = -1, lastTimeCheck = 0;
+function buildPhases() {
+  phases = [];
+  if (opt('optMode') === 'intervals') {
+    const m = 60000, R = Math.max(1, Math.round(opt('optRounds')));
+    if (opt('optWarm') > 0) phases.push({ name: 'Warm-up', kind: 'easy', dur: opt('optWarm') * m });
+    for (let i = 1; i <= R; i++) {
+      phases.push({ name: `Hard ${i} of ${R}`, kind: 'work', dur: opt('optWork') * m, i, R });
+      if (i < R || opt('optCool') <= 0) phases.push({ name: `Easy ${i} of ${R}`, kind: 'rest', dur: opt('optRest') * m, i, R });
+    }
+    if (opt('optCool') > 0) phases.push({ name: 'Cool-down', kind: 'cool', dur: opt('optCool') * m });
+  } else if (opt('optDur') > 0) phases.push({ name: 'Steady run', kind: 'steady', dur: opt('optDur') * 60000 });
+}
+function phaseAt(el) { let t = 0; for (let i = 0; i < phases.length; i++) { if (el < t + phases[i].dur) return { i, left: t + phases[i].dur - el }; t += phases[i].dur; } return { i: phases.length, left: 0 }; }
+function workoutTick(now) {
+  const el = now - runStart;
+  $('clock').firstChild.nodeValue = mmss(el);
+  if (!phases.length) {
+    $('phase').textContent = 'Steady run';
+    const every = opt('optCheck') * 60000;
+    if (every > 0 && el - lastTimeCheck >= every) {
+      lastTimeCheck = Math.floor(el / every) * every;
+      const c = runCadence(now - 60000);
+      say(`${Math.round(el / 60000)} minutes done.` + (c ? ` Cadence averaging ${c}.` : '') + ' ' + pick(['Nice and steady.', 'Keep it relaxed.', 'You\'re doing great.']), { priority: true });
+    }
+    return;
+  }
+  const p = phaseAt(el);
+  if (p.i >= phases.length) {
+    $('phase').textContent = 'Done';
+    if (phaseIdx !== phases.length) { phaseIdx = phases.length; say('Workout complete. Wonderful job today. Press End run whenever you\'re ready for your report.', { priority: true, cls: 'good' }); }
+    return;
+  }
+  const ph = phases[p.i];
+  $('phase').textContent = `${ph.name} · ${mmss(p.left)} left`;
+  const nxt = phases[p.i + 1];
+  if (nxt && nxt.kind === 'work' && p.left <= 10000 && warned !== p.i + 1) { warned = p.i + 1; say(`Ten seconds. Get ready to speed up for ${nxt.i === nxt.R ? 'the last one' : 'hard ' + nxt.i}.`, { priority: true }); }
+  if (p.i !== phaseIdx) {
+    const first = phaseIdx === -1; phaseIdx = p.i;
+    const mins = d => { const m = d / 60000; return m === 1 ? 'one minute' : (Number.isInteger(m) ? m : m.toFixed(1)) + ' minutes'; };
+    let msg;
+    if (ph.kind === 'easy') msg = `Let's warm up. Easy pace for ${mins(ph.dur)}.`;
+    else if (ph.kind === 'work') msg = `${ph.i === ph.R ? 'Last one!' : 'Hard ' + ph.i + ' of ' + ph.R + '.'} Pick up the pace for ${mins(ph.dur)}. You've got this.`;
+    else if (ph.kind === 'rest') msg = `Nice work. Ease off and recover for ${mins(ph.dur)}.`;
+    else if (ph.kind === 'cool') msg = `All the hard work is done. Cool down easy for ${mins(ph.dur)}.`;
+    else msg = first ? `Let's go. ${mins(ph.dur)} steady.` : '';
+    if (msg) { say(msg, { priority: true }); lastPriority = now; }
+  }
+}
+
+// ---------- pose analysis ----------
+let landmarker = null, stream = null, running = false, lastVideoTime = -1, runStart = 0, fileMode = false;
+let sm = null, torsoE = 0, ratioE = null, view = 'angled', tiltBase = null, sideEma = 0, dirE = 0;
+let frames = [], steps = [], cadSeries = [], leanBuf = [];
+let stance = null, stepStart = 0, acc = null, lastFrameT = 0, lastCadT = 0, lostSince = 0, trackPct = 0;
+let isRunning = false, runningSince = 0, notRunningSaid = false, lastPriority = 0, nextSlot = 0;
+const lastCued = {}, pendingPraise = {}; let lastPositive = 0;
+
+function resetRun() {
+  sm = null; torsoE = 0; ratioE = null; tiltBase = null; sideEma = 0; dirE = 0;
+  frames = []; steps = []; cadSeries = []; leanBuf = []; stance = null; acc = null; lastCadT = 0; lostSince = 0;
+  isRunning = false; runningSince = 0; notRunningSaid = false; lastPositive = 0;
+  for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k];
+  cueLog.length = 0; renderCues(); quietUntil = 0; phaseIdx = -1; warned = -1; lastTimeCheck = 0; buildPhases();
+  $('report').hidden = true;
+}
+
+// periodicity by autocorrelation of a resampled, detrended signal
+function periodicity(w, key, minP, maxP) {
+  if (w.length < 20) return null;
+  const T0 = w[0].t, T1 = w[w.length - 1].t; if (T1 - T0 < 3500) return null;
+  const dt = 1000 / 30, n = Math.floor((T1 - T0) / dt); const ys = new Float64Array(n); let j = 0;
+  for (let i = 0; i < n; i++) {
+    const tt = T0 + i * dt; while (j < w.length - 2 && w[j + 1].t < tt) j++;
+    const a = w[j], b = w[j + 1], f = Math.max(0, Math.min(1, (tt - a.t) / ((b.t - a.t) || 1)));
+    ys[i] = a[key] + (b[key] - a[key]) * f;
+  }
+  let sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (let i = 0; i < n; i++) { sx += i; sy += ys[i]; sxx += i * i; sxy += i * ys[i]; }
+  const k = (n * sxy - sx * sy) / (n * sxx - sx * sx || 1), c = (sy - k * sx) / n;
+  for (let i = 0; i < n; i++) ys[i] -= k * i + c;
+  const lo = Math.max(2, Math.round(minP / dt)), hi = Math.min(n - 10, Math.round(maxP / dt) + 1);
+  const r = [];
+  for (let L = lo - 1; L <= hi + 1; L++) {
+    let s = 0, a2 = 0, b2 = 0;
+    for (let i = 0; i + L < n; i++) { s += ys[i] * ys[i + L]; a2 += ys[i] * ys[i]; b2 += ys[i + L] * ys[i + L]; }
+    r.push({ L, v: s / Math.sqrt(a2 * b2 || 1) });
+  }
+  let best = null;
+  for (let q = 1; q < r.length - 1; q++) if (r[q].L >= lo && r[q].L <= hi && r[q].v > r[q - 1].v && r[q].v >= r[q + 1].v && (!best || r[q].v > best.v)) best = { ...r[q], q };
+  if (!best) return null;
+  const y0 = r[best.q - 1].v, y1 = best.v, y2 = r[best.q + 1].v, d = (y0 - 2 * y1 + y2) ? 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2) : 0;
+  const sorted = [...ys].sort((a, b) => a - b), amp = sorted[Math.floor(n * 0.9)] - sorted[Math.floor(n * 0.1)];
+  return { period: (best.L + d) * dt, r: best.v, amp };
+}
+
+function computeCadence(t) {
+  const w = frames.filter(f => f.t >= t - 6000);
+  const a = periodicity(w, 'hipY', 270, 520), b = periodicity(w, 'ankD', 540, 1040);
+  const cA = a && 60000 / a.period, cB = b && 120000 / b.period;
+  let cad = null, conf = 'none';
+  if (a && b && Math.abs(cA - cB) / cB < 0.06 && Math.max(a.r, b.r) > 0.4) { cad = (cA * a.r + cB * b.r) / (a.r + b.r); conf = 'high'; }
+  else if (b && b.r > 0.6) { cad = cB; conf = b.r > 0.75 ? 'high' : 'med'; }
+  else if (a && a.r > 0.6) { cad = cA; conf = 'med'; }
+  const bounce = a ? a.amp : null;
+  const ok = cad && cad >= 130 && cad <= 230 && (bounce == null || bounce > 0.04);
+  cadSeries.push({ t, cad: ok ? cad : null, conf: ok ? conf : 'none', bounce: ok ? bounce : null, view });
+  if (ok) { if (!isRunning) { isRunning = true; runningSince = t; nextSlot = Math.max(nextSlot, t + 20000); } }
+  else if (isRunning && !cadSeries.slice(-6).some(c => c.cad)) isRunning = false;
+  $('big').firstChild.nodeValue = ok ? Math.round(cad) : '–';
+}
+
+function updateView() {
+  const want = opt('optView');
+  let v = view;
+  if (want !== 'auto') v = want;
+  else if (ratioE != null) { if (ratioE > 0.3) v = 'back'; else if (ratioE < 0.18) v = 'side'; else if (ratioE < 0.27 && ratioE > 0.21) v = 'angled'; }
+  if (v !== view) { view = v; renderChecks(); }
+}
+
+const SIDE = { L: { h: 23, k: 25, a: 27, he: 29, to: 31, s: 11, w: 15 }, R: { h: 24, k: 26, a: 28, he: 30, to: 32, s: 12, w: 16 } };
+function analyse(raw, t) {
+  const ar = video.videoWidth / video.videoHeight || 16 / 9;
+  const cur = raw.map(p => ({ x: p.x * ar, y: p.y, v: p.visibility ?? 0 }));
+  if (t - lastFrameT > 400) { sm = null; stance = null; acc = null; }
+  lastFrameT = t;
+  sm = sm ? sm.map((p, i) => ({ x: p.x + 0.6 * (cur[i].x - p.x), y: p.y + 0.6 * (cur[i].y - p.y), v: p.v + 0.3 * (cur[i].v - p.v) })) : cur;
+  const P = sm;
+  const core = [11, 12, 23, 24, 25, 26, 27, 28];
+  trackPct = core.reduce((a, i) => a + P[i].v, 0) / core.length;
+  if (trackPct < 0.5) {
+    lostSince = lostSince || t; stance = null; acc = null;
+    if (t - lostSince > 3000 && !busy() && t - (lastCued.frame || -1e9) > 30000) { lastCued.frame = t; say("I can't quite see all of you. Make sure your head and feet are in the frame.", { cls: 'tip' }); }
+    return;
+  }
+  lostSince = 0;
+  const hipM = mid(P[23], P[24]), shM = mid(P[11], P[12]);
+  const torso = dist(hipM, shM); torsoE = torsoE ? torsoE + 0.05 * (torso - torsoE) : torso;
+  const hipW = Math.abs(P[23].x - P[24].x);
+  ratioE = ratioE == null ? hipW / torsoE : ratioE + 0.03 * (hipW / torsoE - ratioE);
+  updateView();
+  const ankD = (P[27].y - P[28].y) / torsoE;
+  const tilt = deg(Math.atan2(P[24].y - P[23].y, hipW || 1e-6));
+  tiltBase = tiltBase == null ? tilt : tiltBase + 0.01 * (tilt - tiltBase);
+  const visSide = s => ['h', 'k', 'a', 's'].reduce((a, k) => a + P[SIDE[s][k]].v, 0);
+  sideEma += 0.05 * ((visSide('L') - visSide('R')) - sideEma);
+  const near = sideEma >= 0 ? 'L' : 'R', N = SIDE[near];
+  dirE += 0.05 * (Math.sign(P[N.to].x - P[N.he].x) - dirE);
+  const dir = dirE >= 0 ? 1 : -1;
+  frames.push({ t, hipY: hipM.y / torsoE, ankD, P, dir });
+  while (frames.length && frames[0].t < t - 8000) frames.shift();
+  if (view === 'side') {
+    leanBuf.push({ t, v: deg(Math.atan2((P[N.s].x - P[N.h].x) * dir, P[N.h].y - P[N.s].y)) });
+    while (leanBuf.length && leanBuf[0].t < t - 20000) leanBuf.shift();
+  }
+
+  // stance = the foot lower in the image; a switch marks a new step
+  let ns = stance; if (ankD > 0.06) ns = 'L'; else if (ankD < -0.06) ns = 'R';
+  if (ns !== stance) onSwitch(ns, t, near, dir);
+  if (acc && stance) accumulate(P, near, dir);
+
+  if (t - lastCadT >= 1000) { lastCadT = t; computeCadence(t); updateMeters(t); }
+}
+
+function onSwitch(F, t, near, dir) {
+  if (stance && acc && stepStart) { const d = t - stepStart; if (d > 180 && d < 700) finalizeStep(t, d); }
+  stance = F; stepStart = t; acc = { cross: [], drop: -99, arm: 99, thigh: -99, contact: null, view };
+  if (view === 'side' && F === near) acc.contact = contactMetrics(F, t, dir);
+}
+function contactMetrics(F, t, dir) {
+  const S = SIDE[F]; let best = null, bv = -1e9;
+  for (const f of frames) if (f.t >= t - 350) { const v = (f.P[S.a].x - f.P[S.h].x) * dir; if (v > bv) { bv = v; best = f; } }
+  if (!best) return null;
+  const Q = best.P; if (Q[S.a].v < 0.5 || Q[S.k].v < 0.5) return null;
+  const shin = deg(Math.atan2((Q[S.a].x - Q[S.k].x) * dir, Q[S.a].y - Q[S.k].y));
+  const foot = Q[S.he].v > 0.4 && Q[S.to].v > 0.4 ? deg(Math.atan2(-(Q[S.to].y - Q[S.he].y), (Q[S.to].x - Q[S.he].x) * dir)) : null;
+  return { shin, foot };
+}
+function accumulate(P, near, dir) {
+  if (view === 'back') {
+    const hipW = Math.abs(P[23].x - P[24].x); if (hipW / torsoE < 0.2) return;
+    const m = (P[23].x + P[24].x) / 2, S = SIDE[stance];
+    acc.cross.push((P[S.a].x - m) * Math.sign(P[S.h].x - m) / hipW);
+    const dev = deg(Math.atan2(P[24].y - P[23].y, hipW)) - tiltBase;
+    acc.drop = Math.max(acc.drop, stance === 'L' ? dev : -dev);
+    const shW = Math.abs(P[11].x - P[12].x), sm2 = (P[11].x + P[12].x) / 2;
+    for (const s of ['L', 'R']) { const W = P[SIDE[s].w], Sh = P[SIDE[s].s]; if (W.v > 0.5 && shW > 0) acc.arm = Math.min(acc.arm, (W.x - sm2) * Math.sign(Sh.x - sm2) / shW); }
+  } else if (view === 'side') {
+    const swing = stance === 'L' ? 'R' : 'L';
+    if (swing === near) { const S = SIDE[swing]; acc.thigh = Math.max(acc.thigh, deg(Math.atan2((P[S.k].x - P[S.h].x) * dir, P[S.k].y - P[S.h].y))); }
+  }
+}
+function finalizeStep(t, d) {
+  const s = { t, dur: d, view: acc.view, running: isRunning };
+  if (acc.view === 'back') {
+    if (acc.cross.length >= 2) s.cross = median(acc.cross);
+    if (acc.drop > -99) s.drop = acc.drop;
+    if (acc.arm < 99) s.arm = acc.arm;
+  } else if (acc.view === 'side') {
+    if (acc.thigh > -99) s.thigh = acc.thigh;
+    if (acc.contact) { s.shin = acc.contact.shin; if (acc.contact.foot != null) s.foot = acc.contact.foot; }
+  }
+  steps.push(s);
+}
+
+// ---------- evaluation ----------
+function assess(from, to, viewFilter) {
+  const T = TH[opt('optSens')], target = opt('optTarget');
+  const W = steps.filter(s => s.t >= from && s.t <= to && s.running);
+  const C = cadSeries.filter(c => c.t >= from && c.t <= to && c.cad);
+  const out = {};
+  const hc = C.filter(c => c.conf === 'high');
+  if (hc.length >= 5) { const c = median(hc.map(c => c.cad)); out.cadence = { bad: c < target - 2, val: Math.round(c), sev: 1 + (target - c) / 8 }; }
+  const bs = C.map(c => c.bounce).filter(b => b != null);
+  if (bs.length >= 5) { const b = median(bs); out.bounce = { bad: b > T.bounce, val: b, sev: 0.5 + (b - T.bounce) * 5 }; }
+  const v = viewFilter || view;
+  if (v === 'back') {
+    const cr = W.filter(s => s.cross != null).map(s => s.cross);
+    if (cr.length >= 10) { const f = share(cr, x => x < 0); out.cross = { bad: f > T.cross, val: f, sev: f }; }
+    const dr = W.filter(s => s.drop != null).map(s => s.drop);
+    if (dr.length >= 10) { const m = median(dr); out.drop = { bad: m > T.drop, val: m, sev: 0.5 + (m - T.drop) / 4 }; }
+    const am = W.filter(s => s.arm != null).map(s => s.arm);
+    if (am.length >= 10) { const f = share(am, x => x < -0.15); out.arm = { bad: f > T.arm, val: f, sev: f * 0.8 }; }
+  } else if (v === 'side') {
+    const sh = W.filter(s => s.shin != null).map(s => s.shin);
+    if (sh.length >= 6) { const m = median(sh); out.over = { bad: m > T.shin, val: m, sev: 0.6 + (m - T.shin) / 8 }; }
+    const th = W.filter(s => s.thigh != null).map(s => s.thigh);
+    if (th.length >= 6) { const m = median(th); out.knee = { bad: m < T.thigh, val: m, sev: 0.4 + (T.thigh - m) / 10 }; }
+    const ln = leanBuf.filter(l => l.t >= from && l.t <= to).map(l => l.v);
+    if (ln.length >= 60) { const m = median(ln); out.lean = { bad: m < T.back || m > T.hunch, val: m, sev: 0.5, back: m < T.back }; }
+  }
+  return out;
+}
+const CUE = {
+  cadence: v => pick([`Cadence is ${v.val}. Try slightly quicker, lighter steps, toward ${opt('optTarget')}.`, `You're at ${v.val} steps a minute. Shorten your stride a touch and let your feet turn over a little faster.`]),
+  bounce: () => pick(['Run a little lighter. Think quiet feet, moving forward rather than up.', 'Stay low and smooth. Let your energy go forward, not up.']),
+  cross: () => pick(["Let your feet land a little wider, as if you're running on two lines.", 'Keep each foot landing under its own hip.']),
+  drop: () => pick(['Keep your hips level. Gently squeeze your glutes as each foot lands.', 'Run tall through your hips, staying level side to side.']),
+  arm: () => pick(['Let your arms swing forward and back, not across your body.', 'Relax your shoulders and drive your elbows straight back.']),
+  over: () => pick(['Let your foot land closer to underneath your hips.', 'Shorten your reach a little and land under your body.']),
+  knee: () => pick(['Bring your knees forward a little more. Light and springy.', 'Think knees forward, with a little more lift.']),
+  lean: v => v.back ? 'Lean slightly forward from your ankles, staying tall.' : 'Lift your chest and run tall. Eyes up ahead.'
+};
+const PRAISE = {
+  cadence: v => `Lovely, cadence is up to ${v.val}. Keep that rhythm.`,
+  bounce: () => "Much smoother. That's it.",
+  cross: () => 'Nice, your feet are landing under your hips now.',
+  drop: () => 'Great, your hips are looking much more level.',
+  arm: () => 'Good, your arm swing is nice and straight now.',
+  over: () => "Better. You're landing under yourself now.",
+  knee: () => 'Nice knee drive.',
+  lean: () => 'That posture looks great.'
+};
+function coachTick(t) {
+  if (t < nextSlot) return;
+  const gap = opt('optGap') * 1000; nextSlot = t + gap;
+  if (busy() || t - lastPriority < 8000) return;
+  if (!isRunning) {
+    if (!notRunningSaid && t - runStart > 45000 && trackPct > 0.5) { notRunningSaid = true; say("I'll start coaching once you're running at a steady pace.", {}); }
+    return;
+  }
+  if (t - runningSince < 20000) return;
+  const A = assess(t - 15000, t);
+  // 1) praise anything that improved after a cue
+  for (const k in pendingPraise) if (A[k] && !A[k].bad && t - lastCued[k] > gap * 0.9) { delete pendingPraise[k]; say(PRAISE[k](A[k]), { cls: 'good' }); lastPositive = t; return; }
+  // 2) the most important fix that hasn't been mentioned in the last minute
+  const issues = Object.entries(A).filter(([k, v]) => v.bad).sort((a, b) => (b[0] === 'cadence') - (a[0] === 'cadence') || b[1].sev - a[1].sev);
+  for (const [k, v] of issues) if (t - (lastCued[k] || -1e9) > 60000) { lastCued[k] = t; pendingPraise[k] = true; say(CUE[k](v), { cls: 'tip' }); return; }
+  // 3) otherwise an occasional encouraging check-in
+  if (!issues.length && t - lastPositive >= 45000) {
+    lastPositive = t;
+    const c = A.cadence && A.cadence.val;
+    say(pick([c ? `Great rhythm, cadence ${c}.` : 'Great rhythm.', "You're running beautifully. Stay relaxed.", 'Looking strong. Keep your breathing easy.', 'Form looks good. Shoulders loose, keep it up.']), { cls: 'good' });
+  }
+}
+
+// ---------- live UI ----------
+const METERS = {
+  back: [['Cadence', 'cadence'], ['Bounce', 'bounce'], ['Hip drop', 'drop'], ['Feet crossing', 'cross'], ['Arms crossing', 'arm']],
+  side: [['Cadence', 'cadence'], ['Bounce', 'bounce'], ['Landing reach', 'over'], ['Knee drive', 'knee'], ['Posture', 'lean']],
+  angled: [['Cadence', 'cadence'], ['Bounce', 'bounce']]
+};
+function fmt(k, v) {
+  if (!v) return { txt: '–', pct: 0 };
+  const T = TH[opt('optSens')];
+  switch (k) {
+    case 'cadence': return { txt: v.val, pct: (v.val - 130) / 60 * 100 };
+    case 'bounce': return { txt: Math.round(v.val * 100) + '%', pct: v.val / 0.35 * 100 };
+    case 'drop': return { txt: v.val.toFixed(1) + '°', pct: v.val / 14 * 100 };
+    case 'cross': case 'arm': return { txt: Math.round(v.val * 100) + '%', pct: v.val * 100 };
+    case 'over': return { txt: Math.round(v.val) + '°', pct: v.val / 30 * 100 };
+    case 'knee': return { txt: Math.round(v.val) + '°', pct: v.val / 60 * 100 };
+    case 'lean': return { txt: Math.round(v.val) + '°', pct: (v.val + 10) / 35 * 100 };
+  }
+}
+function renderMeters() {
+  const box = $('meters'); box.textContent = '';
+  for (const [label, k] of METERS[view]) {
+    const d = document.createElement('div'); d.className = 'meter'; d.id = 'met-' + k;
+    d.innerHTML = `<span>${label}</span><div class="bar"><i></i></div><span>–</span>`; box.appendChild(d);
+  }
+  $('viewTag').textContent = 'view: ' + (ratioE == null && opt('optView') === 'auto' ? 'detecting' : view === 'back' ? 'from behind' : view === 'side' ? 'from the side' : 'angled');
+}
+function updateMeters(t) {
+  $('mVis').style.width = Math.round(trackPct * 100) + '%'; $('vVis').textContent = Math.round(trackPct * 100) + '%';
+  if (!$('meters').children.length || $('meters').dataset.view !== view) { renderMeters(); $('meters').dataset.view = view; }
+  const A = assess(t - 15000, t);
+  for (const [, k] of METERS[view]) {
+    const el = $('met-' + k); if (!el) continue; const f = fmt(k, A[k]);
+    el.className = 'meter ' + (A[k] ? (A[k].bad ? 'warn' : 'ok') : '');
+    el.querySelector('i').style.width = Math.max(0, Math.min(100, f.pct)) + '%'; el.lastChild.textContent = f.txt;
+  }
+}
+const CHECKS = {
+  back: ['Cadence (steps per minute)', 'Bounce (how much you move up and down)', 'Hip drop: hips staying level as each foot lands', 'Feet crossing the midline', 'Arms swinging across your body'],
+  side: ['Cadence (steps per minute)', 'Bounce (how much you move up and down)', 'Landing reach: foot landing far out in front (overstriding)', 'Knee drive', 'Posture: leaning back or hunching', 'Foot strike type (heel, midfoot, forefoot): shown in the report only, since it is an estimate'],
+  angled: ['Cadence and bounce only. Move the camera directly behind or beside you for form cues.']
+};
+const SKIPPED = { back: 'Foot strike, knee drive and posture are not coached from behind because the camera cannot see them reliably. Film from the side for those.', side: 'Hip drop, feet crossing and arm swing are not coached from the side. Film from behind for those.', angled: '' };
+function renderChecks() {
+  const ul = $('checks'); ul.textContent = '';
+  for (const c of CHECKS[view]) { const li = document.createElement('li'); li.textContent = c; ul.appendChild(li); }
+  if (SKIPPED[view]) { const p = document.createElement('li'); p.className = 'mute'; p.style.listStyle = 'none'; p.style.marginLeft = '-18px'; p.style.marginTop = '6px'; p.textContent = SKIPPED[view]; ul.appendChild(p); }
+  renderMeters();
+}
+
+const BONES = [[11, 13], [13, 15], [12, 14], [14, 16], [11, 12], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 29], [29, 31], [27, 31], [28, 30], [30, 32], [28, 32]];
+function draw(lm) {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!lm) return;
+  const W = canvas.width, H = canvas.height;
+  ctx.lineWidth = Math.max(3, W / 250); ctx.strokeStyle = '#5ee0c8'; ctx.fillStyle = '#fff';
+  for (const [a, b] of BONES) { if ((lm[a].visibility ?? 0) < .4 || (lm[b].visibility ?? 0) < .4) continue; ctx.beginPath(); ctx.moveTo(lm[a].x * W, lm[a].y * H); ctx.lineTo(lm[b].x * W, lm[b].y * H); ctx.stroke(); }
+  for (const i of [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]) { if ((lm[i].visibility ?? 0) < .4) continue; ctx.beginPath(); ctx.arc(lm[i].x * W, lm[i].y * H, ctx.lineWidth * 1.2, 0, 7); ctx.fill(); }
+  if (view === 'back') { // midline guide
+    const mx = (lm[23].x + lm[24].x) / 2 * W; ctx.save(); ctx.setLineDash([8, 8]); ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(mx, lm[23].y * H); ctx.lineTo(mx, H); ctx.stroke(); ctx.restore();
+  }
+}
+
+function loop() {
+  if (!running) return;
+  const now = performance.now();
+  if (video.currentTime !== lastVideoTime && video.videoWidth) {
+    lastVideoTime = video.currentTime;
+    if (canvas.width !== video.videoWidth) { canvas.width = video.videoWidth; canvas.height = video.videoHeight; }
+    const res = landmarker.detectForVideo(video, now);
+    const lm = res.landmarks && res.landmarks[0];
+    draw(lm);
+    if (lm) analyse(lm, now); else { trackPct = 0; $('mVis').style.width = '0%'; $('vVis').textContent = '0%'; }
+  }
+  workoutTick(now); coachTick(now); metronome(now);
+  if (fileMode && video.ended) { endRun(); return; }
+  requestAnimationFrame(loop);
+}
+
+let wakeLock = null;
+async function keepAwake() { try { if ('wakeLock' in navigator && document.visibilityState === 'visible') wakeLock = await navigator.wakeLock.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', () => { if (running) keepAwake(); });
+
+async function loadModel(status) {
+  if (landmarker) return;
+  status.textContent = 'Loading pose model (one time, about 10 MB)…';
+  const { PoseLandmarker, FilesetResolver } = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+  const files = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+  landmarker = await PoseLandmarker.createFromOptions(files, {
+    baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task', delegate: 'GPU' },
+    runningMode: 'VIDEO', numPoses: 1
+  });
+}
+function begin() {
+  $('stage').style.setProperty('--ar', video.videoWidth + '/' + video.videoHeight);
+  $('splash').style.display = 'none';
+  resetRun(); running = true; runStart = performance.now(); nextSlot = runStart + 30000; nextBeat = 0;
+  if (audio && audio.state === 'suspended') audio.resume();
+  keepAwake(); loop();
+  say(phases.length ? 'Ready when you are.' : "Ready when you are. Start running and I'll check in about every " + opt('optGap') + ' seconds.', { priority: true });
+}
+async function start() {
+  const status = $('status');
+  try {
+    if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+    if (opt('optMetro')) { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); }
+    status.textContent = 'Asking for camera…';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('this browser does not allow camera access here');
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: opt('optCam'), width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
+    fileMode = false; video.srcObject = stream; video.loop = false; await video.play();
+    $('stage').classList.toggle('mirror', opt('optCam') === 'user');
+    await loadModel(status); begin();
+  } catch (e) {
+    status.textContent = 'Could not start: ' + (e && e.message ? e.message : e) + '. If the camera was blocked, allow it in the browser address bar.';
+  }
+}
+async function startFile(f) {
+  const status = $('status');
+  try {
+    if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    video.srcObject = null; video.src = URL.createObjectURL(f); fileMode = true; video.loop = false;
+    $('stage').classList.remove('mirror');
+    await loadModel(status); await video.play(); begin();
+  } catch (e) { status.textContent = 'Could not open that video: ' + (e && e.message ? e.message : e); }
+}
+function stop() {
+  running = false; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.pause();
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  $('splash').style.display = ''; $('status').textContent = 'Camera stopped.'; ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+// ---------- report ----------
+const FOCUS = [[/cadence/i, 'a slightly quicker cadence'], [/bounced/, 'less bounce'], [/hips dipped/, 'level hips'], [/midline/, 'feet landing under your hips'], [/arms swung/, 'a straight arm swing'], [/out in front/, 'landing under your body'], [/knee drive/, 'a bit more knee drive'], [/leaned back|bent forward/, 'tall posture']];
+const focusOf = t => (FOCUS.find(([r]) => r.test(t)) || [0, 'the first item below'])[1];
+function runCadence(from) { const c = cadSeries.filter(c => c.t >= from && c.cad && c.conf !== 'none').map(c => c.cad); return c.length >= 5 ? Math.round(median(c)) : null; }
+function endRun() {
+  const now = clock(), dur = now - runStart, target = opt('optTarget'), T = TH[opt('optSens')];
+  const C = cadSeries.filter(c => c.cad);
+  const el = $('report');
+  if (C.length < 10) { say("I didn't see enough running to make a report yet.", { priority: true }); if (fileMode) stop(); return; }
+  stop();
+  const cads = C.map(c => c.cad), avgCad = Math.round(median(cads)), atT = Math.round(100 * share(cads, c => c >= target - 1));
+  const good = [], work = [], stats = [[mmss(dur), 'total time'], [avgCad, 'typical cadence (steps/min)'], [atT + '%', `of running time at ${target}+`]];
+  if (atT >= 70) good.push(`Cadence was at or above ${target} for ${atT}% of your running. Great rhythm.`);
+  else work.push(`Cadence reached ${target}+ for ${atT}% of your running (typical ${avgCad}). Try the metronome, and take slightly shorter, quicker steps.`);
+  const half = runStart + dur / 2, c1 = C.filter(c => c.t < half).map(c => c.cad), c2 = C.filter(c => c.t >= half).map(c => c.cad);
+  if (c1.length > 20 && c2.length > 20) { const d = median(c2) - median(c1); if (d < -4) work.push(`Cadence dropped by about ${Math.round(-d)} in the second half. That's a common fatigue sign; think quick feet when you get tired.`); else good.push('You held your cadence steady from start to finish.'); }
+  const bs = C.map(c => c.bounce).filter(b => b != null);
+  if (bs.length >= 10) { const b = median(bs); stats.push([Math.round(b * 100) + '%', 'bounce (up and down, % of torso)']); if (b > T.bounce) work.push('You bounced a bit more than ideal. Think about running quietly, letting your energy go forward.'); else good.push('Nice smooth running, with very little wasted bounce.'); }
+  const S = steps.filter(s => s.running);
+  const back = S.filter(s => s.view === 'back'), side = S.filter(s => s.view === 'side');
+  if (back.length >= 20) {
+    const dr = back.filter(s => s.drop != null).map(s => s.drop), cr = back.filter(s => s.cross != null).map(s => s.cross), am = back.filter(s => s.arm != null).map(s => s.arm);
+    if (dr.length >= 20) { const m = median(dr); stats.push([m.toFixed(1) + '°', 'typical hip drop']); (m > T.drop ? work : good).push(m > T.drop ? `Your hips dipped about ${m.toFixed(0)}° on each landing. Single-leg strength work (step-downs, side planks, clamshells) helps a lot.` : 'Your hips stayed nice and level.'); }
+    if (cr.length >= 20) { const f = share(cr, x => x < 0); stats.push([Math.round(f * 100) + '%', 'steps landing across the midline']); (f > T.cross ? work : good).push(f > T.cross ? `About ${Math.round(f * 100)}% of steps landed across your midline. Picture running on two lines, one under each hip.` : 'Your feet landed nicely under your hips without crossing over.'); }
+    if (am.length >= 20) { const f = share(am, x => x < -0.15); (f > T.arm ? work : good).push(f > T.arm ? 'Your arms swung across your body on many steps. Drive your elbows straight back.' : 'Your arm swing stayed straight and relaxed.'); }
+  }
+  if (side.length >= 20) {
+    const sh = side.filter(s => s.shin != null).map(s => s.shin), th = side.filter(s => s.thigh != null).map(s => s.thigh), ft = side.filter(s => s.foot != null).map(s => s.foot);
+    if (sh.length >= 10) { const m = median(sh); stats.push([Math.round(m) + '°', 'shin angle at landing']); (m > T.shin ? work : good).push(m > T.shin ? `Your foot tended to land out in front (shin about ${Math.round(m)}° forward). A slightly higher cadence usually fixes this on its own.` : 'You landed close to underneath your body. Lovely.'); }
+    if (th.length >= 10) { const m = median(th); stats.push([Math.round(m) + '°', 'knee drive (thigh angle)']); (m < T.thigh ? work : good).push(m < T.thigh ? 'Your knee drive was on the low side. Light A-skips or high knees in your warm-up can help.' : 'Good knee drive.'); }
+    if (ft.length >= 10) { const h = share(ft, x => x > 10), f = share(ft, x => x < -3), mf = 1 - h - f; const type = h >= mf && h >= f ? 'heel' : f > mf ? 'forefoot' : 'midfoot'; stats.push([type, 'foot strike (estimate)']); good.push(`Foot strike looked mostly ${type} (estimate: ${Math.round(h * 100)}% heel, ${Math.round(mf * 100)}% midfoot, ${Math.round(f * 100)}% forefoot). Any strike is fine when the foot lands under you.`); }
+    const ln = leanBuf.map(l => l.v); if (ln.length >= 60) { const m = median(ln); (m < T.back || m > T.hunch ? work : good).push(m < T.back ? 'You leaned back a little. Run tall with a slight forward lean from the ankles.' : m > T.hunch ? 'You were bent forward a bit. Lift your chest and run tall.' : 'Tall, relaxed posture.'); }
+  }
+  const verdict = work.length === 0 ? 'Beautiful run' : work.length === 1 ? 'Strong run' : 'Good run, with a couple of things to try';
+  const esc = x => String(x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  // cadence chart
+  const W = 600, H = 160, t0 = runStart, pts = [];
+  const lo = Math.min(target - 15, ...cads) - 2, hi = Math.max(target + 15, ...cads) + 2;
+  const X = t => 30 + (t - t0) / dur * (W - 40), Y = c => H - 20 - (c - lo) / (hi - lo) * (H - 30);
+  for (let i = 0; i < C.length; i += 3) { const seg = C.slice(i, i + 3); pts.push(X(avg(seg.map(s => s.t))).toFixed(1) + ',' + Y(avg(seg.map(s => s.cad))).toFixed(1)); }
+  const chart = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Cadence over time">
+    <line x1="30" x2="${W - 10}" y1="${Y(target)}" y2="${Y(target)}" stroke="#7ddc8a" stroke-dasharray="6 6"/>
+    <text x="${W - 12}" y="${Y(target) - 6}" fill="#7ddc8a" font-size="12" text-anchor="end">target ${target}</text>
+    <polyline points="${pts.join(' ')}" fill="none" stroke="#5ee0c8" stroke-width="2.5" stroke-linejoin="round"/>
+    <text x="4" y="14" fill="#a4a49e" font-size="12">${Math.round(hi)}</text><text x="4" y="${H - 20}" fill="#a4a49e" font-size="12">${Math.round(lo)}</text>
+    <text x="30" y="${H - 4}" fill="#a4a49e" font-size="12">0:00</text><text x="${W - 10}" y="${H - 4}" fill="#a4a49e" font-size="12" text-anchor="end">${mmss(dur)}</text></svg>`;
+  el.innerHTML = `
+    <h2>${verdict}</h2>
+    <p class="mute">${work.length ? 'Top thing to try next run: ' + esc(focusOf(work[0])) + '.' : 'Keep doing exactly what you are doing.'}</p>
+    <div class="stats">${stats.map(([b, s]) => `<div><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('')}</div>
+    <h3 style="margin:0">Cadence over time</h3>${chart}
+    <div class="cols" style="margin-top:16px">
+      <div class="good"><h3>What went well</h3><ul>${good.length ? good.map(g => `<li>${esc(g)}</li>`).join('') : '<li>You showed up and ran. That counts.</li>'}</ul></div>
+      <div class="bad"><h3>What to try next time</h3><ul>${work.length ? work.map(b => `<li>${esc(b)}</li>`).join('') : '<li>Nothing stood out. Lovely form.</li>'}</ul></div>
+    </div>
+    ${cueLog.length ? `<h3 style="margin:16px 0 6px">Cues during the run</h3><ul>${cueLog.map(c => `<li>${mmss(c.at)} · ${esc(c.text)}</li>`).join('')}</ul>` : ''}
+    <div class="row" style="margin-top:16px"><button id="again">Start another run</button><button class="alt" id="copy">Copy report</button><span class="mute" id="copied"></span></div>`;
+  el.hidden = false; el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  $('again').addEventListener('click', () => { el.hidden = true; window.scrollTo({ top: 0 }); });
+  $('copy').addEventListener('click', async () => {
+    const txt = `Run report: ${verdict}\n${stats.map(([b, s]) => `- ${s}: ${b}`).join('\n')}\nWent well:\n${good.map(g => '- ' + g).join('\n')}\nTry next time:\n${work.map(b => '- ' + b).join('\n')}`;
+    try { await navigator.clipboard.writeText(txt); $('copied').textContent = 'Copied'; } catch { $('copied').textContent = 'Copy failed'; }
+  });
+  say(`Run complete. Typical cadence ${avgCad}. ` + (work.length ? 'Your report has one or two things to try next time. ' : '') + 'Great work today.', { priority: true, cls: 'good' });
+}
+
+$('start').addEventListener('click', start);
+$('fileBtn').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', e => { if (e.target.files[0]) startFile(e.target.files[0]); });
+$('stop').addEventListener('click', stop);
+$('end').addEventListener('click', () => { if (running) endRun(); });
+$('test').addEventListener('click', () => { if ('speechSynthesis' in window) speechSynthesis.cancel(); Q.length = 0; done(); talking = false; quietUntil = 0; say("Hi, I'm your running coach. Nice and easy, you're doing great.", { priority: true, cls: 'good' }); });
+syncUI(); updateView(); renderChecks();
+// hooks for automated testing only
+window.__rc = { analyse, done, setClock: f => { clock = f; }, computeCadence, assess, coachTick, get steps() { return steps; }, get cadSeries() { return cadSeries; }, get view() { return view; }, get cueLog() { return cueLog; }, reset: t => { resetRun(); running = true; runStart = t; nextSlot = t + 30000; }, endRun, setVideo: (w, h) => Object.defineProperty(video, 'videoWidth', { value: w, configurable: true }) && Object.defineProperty(video, 'videoHeight', { value: h, configurable: true }) };
+</script>
+</body>
+</html>
