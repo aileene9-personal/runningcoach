@@ -26,7 +26,8 @@ video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain
 .flip{position:absolute;right:12px;bottom:84px;min-height:36px;padding:0 12px;font-size:14px;background:rgba(0,0,0,.55);color:var(--ink);border:1px solid rgba(255,255,255,.25)}
 .flip[hidden]{display:none}
 .hint{position:absolute;left:50%;top:12px;transform:translateX(-50%);max-width:60%;padding:4px 10px;border-radius:8px;background:rgba(0,0,0,.55);color:var(--ink);font-size:13px;text-align:center}
-button:disabled{opacity:.4;cursor:default}
+button:disabled,button.alt:disabled{background:var(--line);color:var(--mute);border-color:var(--line);opacity:.6;cursor:default}
+.stage.idle{aspect-ratio:auto;min-height:0;max-height:none}.stage.idle .splash{position:relative;inset:auto;padding:28px 20px}
 .big{position:absolute;top:12px;left:16px;font-size:64px;font-weight:800;line-height:1;color:var(--hi);text-shadow:0 2px 12px #000}
 .big small{display:block;font-size:14px;font-weight:500;color:var(--ink)}
 .clock{position:absolute;top:12px;right:16px;text-align:right;font-size:26px;font-weight:800;line-height:1.1;text-shadow:0 2px 12px #000}
@@ -42,7 +43,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 [hidden]{display:none!important}
 label{display:flex;gap:10px;align-items:center;min-height:36px}
-.grid2 label{flex-wrap:wrap}
+.grid2 label{flex-direction:column;align-items:flex-start;gap:4px;justify-content:flex-start}
+.grid2{align-items:start}
 input[type=checkbox]{flex-shrink:0;width:20px;height:20px;accent-color:var(--hi)}
 input[type=number]{width:4.5em}
 select,input[type=number]{font:inherit;font-size:16px;min-height:40px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:0 8px}
@@ -74,7 +76,7 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
 <main>
   <section id="report" hidden aria-live="polite"></section>
   <section>
-    <div class="stage" id="stage">
+    <div class="stage idle" id="stage">
       <video id="video" playsinline muted></video>
       <canvas id="canvas"></canvas>
       <div class="big" id="big">–<small>steps / min</small></div>
@@ -122,7 +124,7 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <label>Type <select id="optMode" data-save><option value="steady" selected>Steady run</option><option value="intervals">Intervals</option></select></label>
       <div id="steadyOpts" class="grid2">
         <label>Length (min, 0 = open) <input type="number" id="optDur" value="0" min="0" max="240" data-save></label>
-        <label>Time check every (min) <input type="number" id="optCheck" value="5" min="0" max="60" data-save></label>
+        <label>Time check (min) <input type="number" id="optCheck" value="5" min="0" max="60" data-save></label>
       </div>
       <div id="intOpts" class="grid2" hidden>
         <label>Warm-up (min) <input type="number" id="optWarm" value="5" min="0" max="60" data-save></label>
@@ -170,6 +172,7 @@ function syncUI() {
   $('intOpts').hidden = opt('optMode') !== 'intervals';
   $('steadyOpts').hidden = opt('optMode') === 'intervals';
   if (!running) buildPhases();
+  updateView();
 }
 // thresholds are deliberately conservative: only cue what the camera can see reliably
 const TH = {
@@ -683,13 +686,13 @@ async function loadModel(status) {
   });
 }
 function setButtons() {
-  $('end').disabled = !running; $('end').textContent = clockStarted ? 'End run and get report' : 'Start run';
+  $('stop').disabled = !running; $('end').disabled = !running; $('end').textContent = clockStarted ? 'End run and get report' : 'Start run';
   $('pause').disabled = !clockStarted; $('pause').textContent = paused ? 'Resume' : 'Pause';
 }
 // step 1: camera + tracking on, coach ready, no clock and no form cues yet
 function begin() {
   $('stage').style.setProperty('--ar', video.videoWidth + '/' + video.videoHeight);
-  $('splash').style.display = 'none';
+  $('splash').style.display = 'none'; $('stage').classList.remove('idle');
   resetTracking(); resetRun(); running = true; clockStarted = false; paused = false; pausedTotal = 0; nextBeat = 0;
   setButtons(); startListening();
   if (audio && audio.state === 'suspended') audio.resume();
@@ -747,7 +750,7 @@ function stop() {
   running = false; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.pause();
   clockStarted = false; paused = false; setButtons(); stopListening();
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
-  $('flip').hidden = true; $('splash').style.display = ''; $('status').textContent = 'Camera stopped.'; ctx.clearRect(0, 0, canvas.width, canvas.height);
+  $('flip').hidden = true; $('stage').classList.add('idle'); $('splash').style.display = ''; $('status').textContent = 'Camera stopped.'; ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
 
 // ---------- report ----------
@@ -913,7 +916,7 @@ $('file').addEventListener('change', e => { if (e.target.files[0]) startFile(e.t
 $('stop').addEventListener('click', stop);
 $('end').addEventListener('click', () => { if (!running) return; if (clockStarted) endRun(); else startSession(clock(), false); });
 $('test').addEventListener('click', () => { if ('speechSynthesis' in window) speechSynthesis.cancel(); Q.length = 0; done(); talking = false; quietUntil = 0; say("Hi, I'm your running coach. Nice and easy, you're doing great.", { priority: true, cls: 'good' }); });
-syncUI(); updateView(); renderChecks();
+syncUI(); updateView(); renderChecks(); setButtons();
 // hooks for automated testing only
 window.__rc = { analyse, done, setClock: f => { clock = f; }, computeCadence, assess, coachTick, get steps() { return steps; }, get cadSeries() { return cadSeries; }, get view() { return view; }, get cueLog() { return cueLog; }, reset: t => { resetTracking(); resetRun(); running = true; sessionStart = runStart = t; clockStarted = false; paused = false; pausedTotal = 0; nextSlot = t + 30000; }, start: t => startSession(t, false), get started() { return clockStarted; }, pause: () => togglePause(), get clock() { return elapsed(clock()); }, endRun, setVideo: (w, h) => Object.defineProperty(video, 'videoWidth', { value: w, configurable: true }) && Object.defineProperty(video, 'videoHeight', { value: h, configurable: true }) };
 </script>
