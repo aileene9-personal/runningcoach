@@ -25,6 +25,7 @@ video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain
 .cue[hidden]{display:none}
 .flip{position:absolute;right:12px;bottom:84px;min-height:36px;padding:0 12px;font-size:14px;background:rgba(0,0,0,.55);color:var(--ink);border:1px solid rgba(255,255,255,.25)}
 .flip[hidden]{display:none}
+.mic{position:absolute;left:12px;bottom:84px;min-height:32px;padding:0 10px;font-size:13px;background:rgba(0,0,0,.55);color:var(--ink);border:1px solid rgba(255,255,255,.25)}.mic.off{background:var(--bad);color:#111}.mic[hidden]{display:none}
 .hint{position:absolute;left:50%;top:12px;transform:translateX(-50%);max-width:60%;padding:4px 10px;border-radius:8px;background:rgba(0,0,0,.55);color:var(--ink);font-size:13px;text-align:center}
 button:disabled,button.alt:disabled{background:var(--line);color:var(--mute);border-color:var(--line);opacity:.6;cursor:default}
 .stage.idle{aspect-ratio:auto;min-height:0;max-height:none}.stage.idle .splash{position:relative;inset:auto;padding:28px 20px}
@@ -83,6 +84,7 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <div class="clock" id="clock">0:00<small id="phase">Ready</small></div>
       <div class="cue" id="cue">Press Start</div>
       <div class="hint" id="hint" hidden></div>
+      <button class="mic" id="mic" hidden>🎤 Listening</button>
       <button class="flip" id="flip" hidden aria-label="Switch between front and back camera">Flip camera</button>
       <div class="splash" id="splash"><div>
         <p><strong>Set up:</strong> put your phone on a tripod or shelf 2 to 3 metres behind you or beside the treadmill, so it sees you from head to feet. Turn it sideways if it fits better. If only your hips, legs and feet fit, it still works, with fewer cues.</p>
@@ -115,7 +117,7 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <label><input type="checkbox" id="optMetro" data-save> Soft metronome at target cadence (pauses while I talk)</label>
       <label><input type="checkbox" id="optSaver" data-save> Battery saver for long runs (tracks at about half speed)</label>
       <label><input type="checkbox" id="optAuto" checked data-save> Start the run automatically when I start running</label>
-      <label><input type="checkbox" id="optCmd" data-save> Voice commands: "coach start", "coach pause", "coach resume", "coach how am I doing", "coach finish" (uses the microphone)</label>
+      <label><input type="checkbox" id="optCmd" data-save> Voice commands: "coach start", "coach pause", "coach resume", "coach how am I doing", "coach finish". Say "coach test" to check (uses the microphone)</label>
       <p class="mute" id="cmdStatus" hidden></p>
       <div class="row"><button class="alt" id="test">Test voice</button></div>
     </div>
@@ -722,7 +724,7 @@ function begin() {
   $('stage').style.setProperty('--ar', video.videoWidth + '/' + video.videoHeight);
   $('splash').style.display = 'none'; $('stage').classList.remove('idle');
   resetTracking(); resetRun(); running = true; clockStarted = false; paused = false; pausedTotal = 0; nextBeat = 0;
-  setButtons(); startListening();
+  setButtons();
   if (audio && audio.state === 'suspended') audio.resume();
   keepAwake(); loop();
   say('Coach is ready. ' + (opt('optAuto') ? 'Start running whenever you like, and the run will start on its own.' : 'Tap Start run' + (opt('optCmd') ? ', or say coach start,' : '') + ' when you are ready.'), { priority: true });
@@ -741,6 +743,7 @@ async function start() {
   const status = $('status');
   try {
     if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+    startListening();
     if (opt('optMetro')) { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); }
     status.textContent = 'Asking for camera…';
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('this browser does not allow camera access here');
@@ -767,6 +770,7 @@ $('flip').addEventListener('click', async () => {
 async function startFile(f) {
   const status = $('status');
   try {
+    startListening();
     if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
     if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } $('flip').hidden = true;
     video.srcObject = null; video.src = URL.createObjectURL(f); fileMode = true; video.loop = false;
@@ -905,32 +909,52 @@ function status() {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, listening = false;
 function cmdStatus(t) { const el = $('cmdStatus'); el.hidden = !t; el.textContent = t || ''; }
+function micUI(state) { // on-video mic indicator: 'on', 'tap' (needs a tap to restart) or off
+  const b = $('mic'); b.hidden = !state; b.textContent = state === 'on' ? '🎤 Listening' : '🎤 Tap to listen'; b.classList.toggle('off', state === 'tap');
+}
+// Browsers only allow the microphone to start from a tap, so this is called straight from the
+// checkbox, the Start camera button and the mic button, never after waiting for something else.
 function startListening() {
-  if (!opt('optCmd') || !running) return;
-  if (!SR) { cmdStatus('Voice commands are not supported in this browser. Try Safari on iPhone or Chrome.'); return; }
+  if (!opt('optCmd')) return;
+  if (!SR) { cmdStatus("This browser doesn't support voice commands. On iPhone, open the page in Safari (Chrome on iPhone can't do it)."); micUI(''); return; }
   if (!rec) {
     rec = new SR(); rec.continuous = true; rec.interimResults = false; rec.lang = 'en-US';
+    rec.onstart = () => { micUI('on'); cmdStatus('Listening. Try saying "coach test".'); };
     rec.onresult = e => {
       for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) handleCommand(e.results[i][0].transcript);
     };
-    rec.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { listening = false; cmdStatus('Microphone was blocked, so voice commands are off. Allow the microphone in the address bar to use them.'); } };
-    rec.onend = () => { if (listening && running) setTimeout(() => { try { rec.start(); } catch {} }, 300); };
+    rec.onerror = e => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        listening = false; micUI('');
+        cmdStatus('The microphone or speech recognition is blocked. On iPhone, check Settings > Safari > Microphone, and Settings > Siri > "Listen for" or Dictation must be on. Then turn this option off and on again.');
+      }
+    };
+    rec.onend = () => {
+      if (!listening) { micUI(''); return; }
+      // the browser stops listening now and then; restart, and if it refuses, ask for a tap
+      setTimeout(() => { try { rec.start(); } catch { micUI('tap'); } }, 250);
+    };
   }
-  listening = true; cmdStatus('Listening for "coach pause", "coach resume", "coach how am I doing" and "coach finish".');
-  try { rec.start(); } catch {}
+  listening = true;
+  try { rec.start(); } catch { /* already running */ }
 }
-function stopListening() { listening = false; if (rec) try { rec.stop(); } catch {} if (!opt('optCmd')) cmdStatus(''); }
+function stopListening() { listening = false; if (rec) try { rec.stop(); } catch {} micUI(''); if (!opt('optCmd')) cmdStatus(''); }
 function handleCommand(raw) {
   // ignore anything heard while the coach itself is talking, so it can't trigger itself
   if (talking || clock() < quietUntil) return;
   const t = raw.toLowerCase();
-  if (!/\b(coach|couch|coast)\b/.test(t)) return;
-  if (/\b(pause|stop|wait|hold)\b/.test(t)) { if (!paused) togglePause(); }
+  if (!/\b(coach|couch|coast|coaches)\b/.test(t)) return;
+  cmdStatus(`Heard: "${raw.trim()}"`);
+  if (/\btest|hello|hi\b/.test(t)) say("I hear you. Voice commands are working.", { priority: true, cls: 'good' });
+  else if (!running) say('Tap Start camera first, then I can start your run.', { priority: true });
+  else if (/\b(pause|stop|wait|hold)\b/.test(t)) { if (!paused) togglePause(); }
   else if (/\b(resume|continue|go|start|unpause|begin)\b/.test(t)) { if (paused) togglePause(); else if (!clockStarted) startSession(clock(), false); }
   else if (/\b(finish|end|done|report)\b/.test(t)) { if (clockStarted) endRun(); }
   else if (/how am i|how'?s it|status|time|cadence/.test(t)) status();
+  else say('Sorry, I only know start, pause, resume, how am I doing, and finish.', { priority: true });
 }
 $('optCmd').addEventListener('change', () => { if (opt('optCmd')) startListening(); else stopListening(); });
+$('mic').addEventListener('click', () => { if (opt('optCmd')) startListening(); });
 $('pause').addEventListener('click', togglePause);
 // phone rotated mid-session: the camera feed flips between landscape and portrait
 video.addEventListener('resize', () => {
