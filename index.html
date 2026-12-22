@@ -17,12 +17,15 @@ main{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;pad
 @media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){header{padding:12px 14px}h1{font-size:24px}main{padding:0 10px 20px;gap:12px}.stage{border-radius:10px}
 .big{font-size:44px;top:8px;left:10px}.clock{font-size:18px;top:8px;right:10px}.cue{font-size:18px;left:8px;right:8px;bottom:8px;padding:10px}.splash p{font-size:15px}}
-.stage{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:var(--ar,16/9);max-height:80vh;max-height:80dvh;margin:auto;min-height:320px}
+.stage{position:relative;background:#000;border-radius:14px;overflow:hidden;aspect-ratio:var(--ar,16/9);max-height:80vh;max-height:80dvh;margin:auto;max-width:100%}
 video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 .mirror video,.mirror canvas{transform:scaleX(-1)}
 .cue{position:absolute;left:16px;right:16px;bottom:16px;padding:12px 16px;border-radius:10px;background:rgba(0,0,0,.6);font-size:22px;font-weight:700;text-align:center;transition:background .2s}
 .cue.tip{background:rgba(255,179,91,.9);color:#111}.cue.good{background:rgba(125,220,138,.9);color:#111}.cue.info{background:rgba(94,224,200,.9);color:#111}
 .cue[hidden]{display:none}
+.spin{width:48px;height:48px;border:5px solid var(--line);border-top-color:var(--hi);border-radius:50%;animation:spin .9s linear infinite;margin:0 auto 14px}@keyframes spin{to{transform:rotate(360deg)}}
+#loadMsg{font-size:18px;font-weight:700;margin:0 0 6px}.splash.loading{background:rgba(0,0,0,.65)}
+.splash{grid-template-columns:minmax(0,1fr)}.splash>div{width:100%;margin:0 auto}
 .flip{position:absolute;right:12px;bottom:84px;min-height:36px;padding:0 12px;font-size:14px;background:rgba(0,0,0,.55);color:var(--ink);border:1px solid rgba(255,255,255,.25)}
 .flip[hidden]{display:none}
 .mic{position:absolute;left:12px;bottom:84px;min-height:32px;padding:0 10px;font-size:13px;background:rgba(0,0,0,.55);color:var(--ink);border:1px solid rgba(255,255,255,.25)}.mic.off{background:var(--bad);color:#111}.mic[hidden]{display:none}
@@ -82,15 +85,14 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <canvas id="canvas"></canvas>
       <div class="big" id="big">–<small>steps / min</small></div>
       <div class="clock" id="clock">0:00<small id="phase">Ready</small></div>
-      <div class="cue" id="cue">Press Start</div>
+      <div class="cue" id="cue" hidden></div>
       <div class="hint" id="hint" hidden></div>
       <button class="mic" id="mic" hidden>🎤 Listening</button>
       <button class="flip" id="flip" hidden aria-label="Switch between front and back camera">Flip camera</button>
-      <div class="splash" id="splash"><div>
+      <div class="splash" id="splash"><div id="loading" hidden aria-live="polite"><div class="spin"></div><p id="loadMsg"></p><p class="mute" id="loadSub"></p></div><div id="setup">
         <p><strong>Set up:</strong> put your phone on a tripod or shelf 2 to 3 metres behind you or beside the treadmill, so it sees you from head to feet. Turn it sideways if it fits better. If only your hips, legs and feet fit, it still works, with fewer cues.</p>
         <p class="mute">Turn your volume up or wear headphones. I'll check in about every 25 seconds, one cue at a time.</p>
-        <div class="row" style="justify-content:center"><button id="start">Start camera</button><button class="alt" id="fileBtn">Analyse a video</button></div>
-        <input type="file" id="file" accept="video/*" hidden>
+        <div class="row" style="justify-content:center"><button id="start">Start camera</button></div>
         <p class="mute" id="status"></p>
       </div></div>
     </div>
@@ -107,7 +109,7 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <div class="grid2">
         <label>Camera position <select id="optView" data-save><option value="auto">Auto detect</option><option value="back" selected>Behind me</option><option value="side">Beside me</option></select></label>
         <label>Target cadence <input type="number" id="optTarget" value="165" min="130" max="210" data-save></label>
-        <label>Check in every <select id="optGap" data-save><option value="20">20 s</option><option value="25" selected>25 s</option><option value="30">30 s</option><option value="45">45 s</option></select></label>
+        <label>Check in every <select id="optGap" data-save><option value="15">15 s</option><option value="20">20 s</option><option value="25" selected>25 s</option><option value="30">30 s</option><option value="45">45 s</option></select></label>
         <label>Sensitivity <select id="optSens" data-save><option value="gentle">Gentle</option><option value="normal" selected>Normal</option></select></label>
         <label>Main focus <select id="optFocus" data-save><option value="">None</option><option value="drop" selected>Hip drop</option><option value="cadence">Cadence</option><option value="cross">Feet crossing</option><option value="arm">Arm swing</option><option value="over">Overstriding (side view)</option><option value="lean">Posture (side view)</option></select></label>
         <label>Voice <select id="optVoiceName" data-save><option value="">Default</option></select></label>
@@ -117,7 +119,7 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <label><input type="checkbox" id="optMetro" data-save> Soft metronome at target cadence (pauses while I talk)</label>
       <label><input type="checkbox" id="optSaver" data-save> Battery saver for long runs (tracks at about half speed)</label>
       <label><input type="checkbox" id="optAuto" checked data-save> Start the run automatically when I start running</label>
-      <label><input type="checkbox" id="optCmd" data-save> Voice commands: "coach start", "coach pause", "coach resume", "coach how am I doing", "coach finish". Say "coach test" to check (uses the microphone)</label>
+      <label><input type="checkbox" id="optCmd" data-save> Voice commands: "coach start", "coach pause", "coach resume", "coach how am I doing", "coach finish". Say "coach test" to check. Uses the microphone. On iPhone, Safari only.</label>
       <p class="mute" id="cmdStatus" hidden></p>
       <div class="row"><button class="alt" id="test">Test voice</button></div>
     </div>
@@ -311,7 +313,7 @@ function workoutTick(now) {
 }
 
 // ---------- pose analysis ----------
-let landmarker = null, stream = null, running = false, lastVideoTime = -1, runStart = 0, fileMode = false;
+let landmarker = null, stream = null, running = false, lastVideoTime = -1, runStart = 0;
 let sessionStart = 0, autoArmed = true, clockStarted = false, paused = false, pausedAt = 0, pausedTotal = 0;
 let sm = null, torsoE = 0, ratioE = null, view = 'angled', tiltBase = null, sideEma = 0, dirE = 0;
 let frames = [], steps = [], cadSeries = [], leanBuf = [], gazeBuf = [], leanAll = [], gazeAll = [];
@@ -688,7 +690,7 @@ function draw(lm) {
 function loop() {
   if (!running) return;
   const now = performance.now();
-  if (video.currentTime !== lastVideoTime && video.videoWidth && !(opt('optSaver') && !fileMode && now - lastDetect < 62)) {
+  if (video.currentTime !== lastVideoTime && video.videoWidth && !(opt('optSaver') && now - lastDetect < 62)) {
     lastVideoTime = video.currentTime; lastDetect = now;
     if (canvas.width !== video.videoWidth) { canvas.width = video.videoWidth; canvas.height = video.videoHeight; }
     const res = landmarker.detectForVideo(video, now);
@@ -697,7 +699,6 @@ function loop() {
     if (paused) {} else if (lm) analyse(lm, now); else { trackPct = 0; if (!clockStarted) setHint('Step into view'); $('mVis').style.width = '0%'; $('vVis').textContent = '0%'; }
   }
   workoutTick(now); if (!paused) { coachTick(now); metronome(now); }
-  if (fileMode && video.ended) { endRun(); return; }
   requestAnimationFrame(loop);
 }
 
@@ -707,7 +708,6 @@ document.addEventListener('visibilitychange', () => { if (running) keepAwake(); 
 
 async function loadModel(status) {
   if (landmarker) return;
-  status.textContent = 'Loading pose model (one time, about 10 MB)…';
   const { PoseLandmarker, FilesetResolver } = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
   const files = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
   landmarker = await PoseLandmarker.createFromOptions(files, {
@@ -739,18 +739,36 @@ function startSession(t, auto) {
   say(auto ? (phases.length ? 'I see you running. Workout started.' : 'I see you running. Run started. Nice and relaxed to begin.')
            : (phases.length ? "Run started. Let's go." : "Run started. I'll start coaching once you're moving."), { priority: true });
 }
+// clear "something is happening" screen while the camera and pose model start
+let loadTimer = 0;
+function loadingUI(msg, sub, timed) {
+  clearInterval(loadTimer);
+  $('setup').hidden = !!msg; $('loading').hidden = !msg;
+  if (!msg) return;
+  $('loadMsg').textContent = msg; $('loadSub').textContent = sub || '';
+  if (timed) { const t0 = Date.now(); loadTimer = setInterval(() => { $('loadSub').textContent = `${sub} ${Math.round((Date.now() - t0) / 1000)} s`; }, 1000); }
+}
 async function start() {
   const status = $('status');
+  $('start').disabled = true; status.textContent = '';
   try {
     if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
     startListening();
     if (opt('optMetro')) { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); }
-    status.textContent = 'Asking for camera…';
+    loadingUI('Starting camera…', 'Allow camera access if your phone asks.');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('this browser does not allow camera access here');
     await openCamera();
-    await loadModel(status); begin();
+    // camera works: show it behind the loading screen so it's obvious nothing failed
+    $('stage').classList.remove('idle'); $('stage').style.setProperty('--ar', video.videoWidth + '/' + video.videoHeight); $('splash').classList.add('loading');
+    if (!landmarker) loadingUI('Camera is on. Loading the pose model…', 'About 10 MB, first time only. Usually 5 to 30 seconds.', true);
+    else loadingUI('Getting ready…');
+    await loadModel(status);
+    loadingUI(''); $('splash').classList.remove('loading'); $('start').disabled = false;
+    begin();
   } catch (e) {
-    status.textContent = 'Could not start: ' + (e && e.message ? e.message : e) + '. If the camera was blocked, allow it in the browser address bar.';
+    loadingUI(''); $('splash').classList.remove('loading'); $('stage').classList.add('idle'); $('start').disabled = false;
+    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    status.textContent = 'Could not start: ' + (e && e.message ? e.message : e) + '. If the camera was blocked, allow it in the browser address bar. If the model failed to load, check your internet connection and try again.';
   }
 }
 // back (main) camera by default; the Flip button on the video switches and remembers the choice
@@ -758,7 +776,7 @@ let facing = localStorage.getItem('runcoachFacing') || 'environment';
 async function openCamera() {
   if (stream) stream.getTracks().forEach(t => t.stop());
   stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false });
-  fileMode = false; video.srcObject = stream; video.loop = false; await video.play();
+  video.srcObject = stream; video.loop = false; await video.play();
   $('stage').classList.toggle('mirror', facing === 'user');
   // only offer Flip when the device has more than one camera
   try { const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'); $('flip').hidden = cams.length < 2; } catch { $('flip').hidden = true; }
@@ -767,17 +785,6 @@ $('flip').addEventListener('click', async () => {
   facing = facing === 'user' ? 'environment' : 'user'; localStorage.setItem('runcoachFacing', facing);
   try { await openCamera(); sm = null; } catch (e) { facing = facing === 'user' ? 'environment' : 'user'; }
 });
-async function startFile(f) {
-  const status = $('status');
-  try {
-    startListening();
-    if ('speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(''));
-    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } $('flip').hidden = true;
-    video.srcObject = null; video.src = URL.createObjectURL(f); fileMode = true; video.loop = false;
-    $('stage').classList.remove('mirror');
-    await loadModel(status); await video.play(); begin();
-  } catch (e) { status.textContent = 'Could not open that video: ' + (e && e.message ? e.message : e); }
-}
 function stop() {
   running = false; if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; video.pause();
   clockStarted = false; paused = false; setButtons(); stopListening();
@@ -795,8 +802,8 @@ function endRun() {
   const el = $('report');
   if (!clockStarted) return;
   clockStarted = false; paused = false; autoArmed = !isRunning; setButtons();
-  if (C.length < 10) { say("Run ended. I didn't see enough running to make a report.", { priority: true }); if (fileMode) stop(); return; }
-  if (fileMode) stop();
+  if (C.length < 10) { say("Run ended. I didn't see enough running to make a report.", { priority: true }); return; }
+ 
   const cads = C.map(c => c.cad), avgCad = Math.round(median(cads)), atT = Math.round(100 * share(cads, c => c >= target - 1));
   let dropTrend = null; const dropMin = [];
   const good = [], work = [], stats = [[mmss(dur), 'total time'], [avgCad, 'typical cadence (steps/min)'], [atT + '%', `of running time at ${target}+`]];
@@ -889,9 +896,9 @@ function endRun() {
 function togglePause() {
   if (!running || !clockStarted) return;
   const now = clock();
-  if (!paused) { paused = true; pausedAt = now; if (fileMode) video.pause(); setButtons(); say('Paused. Say coach resume, or tap Resume, when you are ready.', { priority: true }); }
+  if (!paused) { paused = true; pausedAt = now; setButtons(); say('Paused. Say coach resume, or tap Resume, when you are ready.', { priority: true }); }
   else {
-    paused = false; pausedTotal += now - pausedAt; if (fileMode) video.play();
+    paused = false; pausedTotal += now - pausedAt;
     setButtons(); nextSlot = now + 20000; lastPriority = now;
     say(clockStarted ? 'Welcome back. Clock is running again.' : 'Resumed.', { priority: true });
   }
@@ -963,8 +970,6 @@ video.addEventListener('resize', () => {
   sm = null; torsoE = 0; ratioE = null; tiltBase = null; stance = null; acc = null;
 });
 $('start').addEventListener('click', start);
-$('fileBtn').addEventListener('click', () => $('file').click());
-$('file').addEventListener('change', e => { if (e.target.files[0]) startFile(e.target.files[0]); });
 $('stop').addEventListener('click', stop);
 $('end').addEventListener('click', () => { if (!running) return; if (clockStarted) endRun(); else startSession(clock(), false); });
 $('test').addEventListener('click', () => { if ('speechSynthesis' in window) speechSynthesis.cancel(); Q.length = 0; done(); talking = false; quietUntil = 0; say("Hi, I'm your running coach. Nice and easy, you're doing great.", { priority: true, cls: 'good' }); });
