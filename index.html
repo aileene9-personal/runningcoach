@@ -274,21 +274,39 @@ function buildPhases() {
 }
 function phaseAt(el) { let t = 0; for (let i = 0; i < phases.length; i++) { if (el < t + phases[i].dur) return { i, left: t + phases[i].dur - el }; t += phases[i].dur; } return { i: phases.length, left: 0 }; }
 function elapsed(now) { return clockStarted ? Math.max(0, now - runStart - pausedTotal - (paused ? now - pausedAt : 0)) : 0; }
+// One time-based message per whole minute at most: countdowns for a planned run, celebrations at
+// 15/30-minute milestones, and otherwise the regular time check (steady runs). Never two at once.
+function timeTick(now, el) {
+  const m = Math.floor(el / 60000);
+  if (m <= lastTimeCheck) return;
+  lastTimeCheck = m;
+  const steady = opt('optMode') !== 'intervals', every = Math.round(opt('optCheck'));
+  const total = Math.round(phases.reduce((x, p) => x + p.dur, 0) / 60000);
+  const c = runCadence(now - 60000), A = assess(now - 15000, now), focus = opt('optFocus');
+  const extra = focus && A[focus] && !A[focus].bad && FOCUS_STILL[focus] ? ' ' + FOCUS_STILL[focus] : c ? ` Cadence ${c}.` : '';
+  if (total > 0 && m >= total) return; // the workout-complete message covers the end
+  let msg = '';
+  if (steady && total >= 10 && m === total - 5) msg = 'Five minutes to go. Finish strong and light.';
+  else if (steady && total >= 5 && m === total - 1) msg = 'One minute left! Quick, light feet to the finish.';
+  else if (steady && total >= 20 && m === Math.round(total / 2)) msg = `Halfway there! ${m} minutes done.` + extra;
+  else if (m % 30 === 0) msg = (m === 30 ? pick(["Hey, it's been 30 minutes! Still doing great.", "30 minutes in! You're looking strong."])
+    : m === 60 ? pick(["One hour of running! That's huge.", "Hey, that's a whole hour! Still going strong."])
+    : m === 90 ? "90 minutes! You're so steady. Keep it smooth."
+    : m === 120 ? 'Two hours! Incredible work.'
+    : `${m} minutes! Amazing consistency.`) + extra;
+  else if (steady && m % 15 === 0) msg = pick([`${m} minutes in and still looking smooth.`, `${m} minutes done. Lovely work.`, `Hey, ${m} minutes already! Keep it rolling.`]) + extra;
+  else if (steady && every > 0 && m % every === 0) msg = pick([`${m} minutes done.`, `${m} minutes in.`, `That's ${m} minutes.`]) + (c ? ` Cadence averaging ${c}.` : '') + ' ' + pick(['Nice and steady.', 'Keep it relaxed.', "You're doing great."]);
+  if (!msg || (!steady && now - lastPriority < 20000)) return;
+  say(msg, { priority: true, cls: 'good', key: 'time' }); lastPriority = now;
+}
+const FOCUS_STILL = { drop: 'Hips still nice and level.', cadence: 'Cadence still right on target.', cross: 'Feet still landing under your hips.', arm: 'Arm swing still nice and straight.', over: 'Still landing right under you.', lean: 'Still running tall.' };
 function workoutTick(now) {
   const el = elapsed(now);
   $('clock').firstChild.nodeValue = mmss(el);
   if (!clockStarted) { $('phase').textContent = opt('optAuto') ? 'Ready: starts when you run' : 'Ready: tap Start run'; return; }
   if (paused) { $('phase').textContent = 'Paused'; return; }
-  if (!phases.length) {
-    $('phase').textContent = 'Steady run';
-    const every = opt('optCheck') * 60000;
-    if (every > 0 && el - lastTimeCheck >= every) {
-      lastTimeCheck = Math.floor(el / every) * every;
-      const c = runCadence(now - 60000);
-      say(`${Math.round(el / 60000)} minutes done.` + (c ? ` Cadence averaging ${c}.` : '') + ' ' + pick(['Nice and steady.', 'Keep it relaxed.', 'You\'re doing great.']), { priority: true });
-    }
-    return;
-  }
+  timeTick(now, el);
+  if (!phases.length) { $('phase').textContent = 'Steady run'; return; }
   const p = phaseAt(el);
   if (p.i >= phases.length) {
     $('phase').textContent = 'Done';
@@ -975,7 +993,7 @@ $('end').addEventListener('click', () => { if (!running) return; if (clockStarte
 $('test').addEventListener('click', () => { if ('speechSynthesis' in window) speechSynthesis.cancel(); Q.length = 0; done(); talking = false; quietUntil = 0; say("Hi, I'm your running coach. Nice and easy, you're doing great.", { priority: true, cls: 'good' }); });
 syncUI(); updateView(); renderChecks(); setButtons();
 // hooks for automated testing only
-window.__rc = { analyse, done, setClock: f => { clock = f; }, computeCadence, assess, coachTick, get steps() { return steps; }, get cadSeries() { return cadSeries; }, get view() { return view; }, get cueLog() { return cueLog; }, reset: t => { resetTracking(); resetRun(); running = true; sessionStart = runStart = t; clockStarted = false; paused = false; pausedTotal = 0; nextSlot = t + 30000; }, start: t => startSession(t, false), get started() { return clockStarted; }, pause: () => togglePause(), get clock() { return elapsed(clock()); }, endRun, setVideo: (w, h) => Object.defineProperty(video, 'videoWidth', { value: w, configurable: true }) && Object.defineProperty(video, 'videoHeight', { value: h, configurable: true }) };
+window.__rc = { analyse, done, pump, workoutTick, setClock: f => { clock = f; }, computeCadence, assess, coachTick, get steps() { return steps; }, get cadSeries() { return cadSeries; }, get view() { return view; }, get cueLog() { return cueLog; }, reset: t => { resetTracking(); resetRun(); running = true; sessionStart = runStart = t; clockStarted = false; paused = false; pausedTotal = 0; nextSlot = t + 30000; }, start: t => startSession(t, false), get started() { return clockStarted; }, pause: () => togglePause(), get clock() { return elapsed(clock()); }, endRun, setVideo: (w, h) => Object.defineProperty(video, 'videoWidth', { value: w, configurable: true }) && Object.defineProperty(video, 'videoHeight', { value: h, configurable: true }) };
 </script>
 </body>
 </html>
