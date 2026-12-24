@@ -218,7 +218,7 @@ function pump() {
 }
 function done() {
   if (!talking) return;
-  talking = false; clearTimeout(talkTimer);
+  talking = false; clearTimeout(talkTimer); lastSpokeEnd = clock();
   quietUntil = clock() + 900; setTimeout(pump, 920);
 }
 const busy = () => talking || Q.length > 0;
@@ -344,9 +344,9 @@ const REMIND = [
   'Breathe low and easy. Let your shoulders drop.',
   'Relax your jaw and hands. Easy breathing.',
   'Quick, light steps keep your feet landing under your hips.',
-  'Holding this cadence keeps your stride compact. Nice work.',
+  'A quick cadence keeps your stride compact.',
   'Breathe out long and slow. Stay relaxed.',
-  'Soft knees, quiet feet. Lovely.'
+  'Soft knees, quiet feet.'
 ];
 const REMIND_LATE = [
   'As you tire, keep the cadence up. It stops your stride from reaching out in front.',
@@ -374,7 +374,7 @@ function resetTracking() {
 // run-session state: reset each time a run starts
 function resetRun() {
   sessionRan = false; steps = []; cadSeries = cadSeries.slice(-8); leanAll = []; gazeAll = []; notRunningSaid = false; lastPositive = 0; legsOnlySaid = false;
-  for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k]; for (const k in cueCount) delete cueCount[k]; lastFocusPraise = 0; generalCount = 0;
+  for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k]; for (const k in cueCount) delete cueCount[k]; for (const o of [formHist, faultStart, missed, lastBad]) for (const k in o) delete o[k]; lastA = {}; lastEvalT = 0; lastFocusPraise = 0; generalCount = 0;
   cueLog.length = 0; renderCues(); quietUntil = 0; phaseIdx = -1; warned = -1; lastTimeCheck = 0; buildPhases();
   $('report').hidden = true;
 }
@@ -605,28 +605,64 @@ const PRAISE = {
   gaze: () => 'Nice, eyes up. That looks relaxed.',
   fade: () => "That's it, your rhythm is back. Lovely."
 };
+// Form is checked every second on the last 6 seconds. A fault is cued once it has lasted about
+// 4 seconds, or if it keeps coming back (half of the last 30 seconds), as soon as the coach is free,
+// with at least 6 s of quiet after anything it said. "Check in every" paces encouragement only.
+const formHist = {}, faultStart = {}, missed = {}; let lastEvalT = 0, lastSpokeEnd = 0;
+const FAULT_HOLD = 3, RECUR = 12, lastBad = {};
+function evaluateForm(t) {
+  const A = assess(t - 6000, t);
+  for (const k of Object.keys(A)) {
+    const h = formHist[k] || (formHist[k] = []);
+    h.push(A[k].bad); if (h.length > 30) h.shift(); if (A[k].bad) lastBad[k] = A[k];
+    const sustained = h.length >= FAULT_HOLD && h.slice(-FAULT_HOLD).every(Boolean);
+    if (sustained && !faultStart[k]) faultStart[k] = t;
+    // a slip that lasted but ended before it could be mentioned: remember it for the next check-in
+    if (!A[k].bad && faultStart[k]) { if ((lastCued[k] || 0) < faultStart[k] && t - faultStart[k] >= FAULT_HOLD * 1000) missed[k] = t; faultStart[k] = 0; }
+  }
+  for (const k of Object.keys(formHist)) if (!A[k]) formHist[k].push(false); // not measurable right now
+  return A;
+}
+const isFault = k => { const h = formHist[k] || []; return (h.length >= FAULT_HOLD && h.slice(-FAULT_HOLD).every(Boolean)) || h.filter(Boolean).length >= RECUR; };
+const isGood = (k, n = 6) => { const h = formHist[k] || []; return h.length >= n && !h.slice(-n).some(Boolean); };
+let lastA = {};
 function coachTick(t) {
-  if (!clockStarted || t < nextSlot) return;
-  const gap = opt('optGap') * 1000; nextSlot = t + gap;
-  if (busy() || t - lastPriority < 8000) return;
+  if (!clockStarted) return;
+  if (t - lastEvalT >= 1000) { lastEvalT = t; lastA = evaluateForm(t); }
+  if (busy() || t - lastPriority < 8000 || t - lastSpokeEnd < 6000) return;
+  const gap = opt('optGap') * 1000, A = lastA, focus = opt('optFocus');
   if (!isRunning) {
-    if (!notRunningSaid && !sessionRan && t - sessionStart > 45000 && trackPct > 0.5) { notRunningSaid = true; say("I'll start coaching once you're running at a steady pace.", {}); }
+    if (t >= nextSlot) { nextSlot = t + gap; if (!notRunningSaid && !sessionRan && t - sessionStart > 45000 && trackPct > 0.5) { notRunningSaid = true; say("I'll start coaching once you're running at a steady pace.", {}); } }
     return;
   }
   if (t - runningSince < 15000) return;
-  const A = assess(t - 15000, t);
-  const focus = opt('optFocus');
-  // 1) praise anything that improved after a cue
-  for (const k in pendingPraise) if (A[k] && !A[k].bad && t - lastCued[k] > gap * 0.9) { delete pendingPraise[k]; cueCount[k] = 0; say(PRAISE[k](A[k]), { cls: 'good', key: k }); lastPositive = t; if (k === focus) lastFocusPraise = t; return; }
-  // 2) the most important fix: your main focus first, then cadence, then whatever is furthest off.
-  //    Repeat a fix at most every minute (45 s for your focus); after 3 tries without change, back off to every 3 minutes
-  const issues = Object.entries(A).filter(([k, v]) => v.bad).sort((a, b) => (b[0] === focus) - (a[0] === focus) || (b[0] === 'cadence') - (a[0] === 'cadence') || b[1].sev - a[1].sev);
+  const spoke = (text, opts) => { say(text, opts); nextSlot = t + gap; };
+  // 1) a fix you were cued on has held for 6 seconds: say so straight away
+  for (const k in pendingPraise) if (A[k] && isGood(k) && t - lastCued[k] > 8000) { delete pendingPraise[k]; cueCount[k] = 0; delete missed[k]; spoke(PRAISE[k](A[k]), { cls: 'good', key: k }); lastPositive = t; if (k === focus) lastFocusPraise = t; return; }
+  // 2) a fault that has lasted ~4 s or keeps coming back: your main focus first, then cadence, then the biggest.
+  //    The same fix repeats at most every 45 s (focus) or 60 s; after 3 tries without change, every 3 minutes
   const every = k => (cueCount[k] || 0) >= 3 ? 180000 : k === focus ? 45000 : 60000;
-  for (const [k, v] of issues) if (t - (lastCued[k] || -1e9) > every(k)) { lastCued[k] = t; cueCount[k] = (cueCount[k] || 0) + 1; pendingPraise[k] = true; say(CUE[k](v), { cls: 'tip', key: k }); return; }
-  // 3) your focus is looking good: say so now and then
-  if (focus && A[focus] && !A[focus].bad && t - lastFocusPraise > 70000) { lastFocusPraise = t; lastPositive = t; say(pick(FOCUS_OK[focus] || ['Looking good.']), { cls: 'good', key: focus }); return; }
-  // 4) otherwise an occasional encouraging check-in
-  if (!issues.length && t - lastPositive >= gap * 0.9) {
+  // judged on recent history, not this exact second, so a fault that comes and goes still counts
+  const faults = Object.keys(formHist).filter(k => lastBad[k] && isFault(k)).sort((a, b) => (b === focus) - (a === focus) || (b === 'cadence') - (a === 'cadence') || lastBad[b].sev - lastBad[a].sev);
+  const lastFix = Math.max(0, ...Object.values(lastCued));
+  if (t - lastFix >= Math.max(12000, gap / 2)) for (const k of faults) if (t - (lastCued[k] || -1e9) > every(k)) { lastCued[k] = t; cueCount[k] = (cueCount[k] || 0) + 1; pendingPraise[k] = true; delete missed[k]; spoke(CUE[k](lastBad[k]), { cls: 'tip', key: k }); return; }
+  // everything below waits for the next check-in
+  if (t < nextSlot) return;
+  // 3) a slip in the last 30 s that came and went before it could be cued
+  for (const k of Object.keys(missed)) {
+    if (t - missed[k] > 30000) { delete missed[k]; continue; }
+    if (MISSED[k] && t - (lastCued[k] || -1e9) > every(k)) { delete missed[k]; lastCued[k] = t; spoke(MISSED[k], { cls: 'tip', key: k }); return; }
+  }
+  // 4) your focus is looking good: say so now and then
+  const recentBad = Object.values(formHist).some(h => h.slice(-10).some(Boolean));
+  if (focus && A[focus] && isGood(focus, 10) && t - lastFocusPraise > 70000) { lastFocusPraise = t; lastPositive = t; spoke(pick(FOCUS_OK[focus] || ['Looking good.']), { cls: 'good', key: focus }); return; }
+  // 5) otherwise an encouraging check-in or reminder
+  // a fault is still around but was cued recently: no praise, just a calm, neutral reminder
+  if (faults.length || recentBad) {
+    if (t - lastFix >= gap) { const el = elapsed(t); spoke(pick(el > 20 * 60000 ? REMIND_LATE : REMIND), { cls: 'info', key: 'general' }); }
+    return;
+  }
+  {
     lastPositive = t;
     const c = A.cadence && A.cadence.val;
     // alternate praise with helpful reminders; later in the run, reminders turn to holding form as fatigue builds
@@ -636,9 +672,19 @@ function coachTick(t) {
     const text = generalCount % 2
       ? pick([c ? `Great rhythm, cadence ${c}.` : 'Great rhythm.', "You're running beautifully. Stay relaxed.", 'Looking strong. Keep your breathing easy.', 'Form looks good. Shoulders loose, keep it up.', c ? `Cadence ${c}. Right where we want it.` : 'Nice and smooth.', 'Light and quick. Keep it rolling.'])
       : late ? pick(REMIND_LATE) : pick(REMIND);
-    say(text, { cls: 'good', key: 'general' });
+    spoke(text, { cls: 'good', key: 'general' });
   }
 }
+const MISSED = {
+  drop: 'Your hips dipped for a few seconds there. Keep them level, quick and light.',
+  cadence: 'Your cadence dipped for a moment there. Keep those feet quick.',
+  cross: 'Your feet crossed over for a few steps there. Land under each hip.',
+  arm: 'Your arms drifted across your body for a moment. Elbows straight back.',
+  over: 'You reached out in front for a few steps. Land under your hips.',
+  lean: 'Your posture slipped for a moment. Run tall.',
+  gaze: 'Your head dropped for a moment. Eyes up.',
+  bounce: 'You got a little bouncy there. Quick, quiet feet.'
+};
 
 // ---------- live UI ----------
 const METERS = {
