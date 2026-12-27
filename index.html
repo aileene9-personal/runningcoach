@@ -129,7 +129,10 @@ svg.chart{width:100%;height:auto;background:var(--bg);border-radius:10px;margin-
       <div id="steadyOpts" class="grid2">
         <label>Length (min, 0 = open) <input type="number" id="optDur" value="0" min="0" max="240" data-save></label>
         <label>Time check (min) <input type="number" id="optCheck" value="5" min="0" max="60" data-save></label>
+        <label>Your height (cm, optional) <input type="number" id="optHeight" value="" min="120" max="220" placeholder="e.g. 165" data-save></label>
+        <label>Treadmill speed (optional) <span class="row" style="gap:6px;flex-wrap:nowrap"><input type="number" id="optSpeed" value="" min="0" max="30" step="0.1" placeholder="e.g. 10" data-save><select id="optSpeedUnit" data-save><option value="kmh" selected>km/h</option><option value="mph">mph</option></select></span></label>
       </div>
+      <p class="mute" id="vrNote">Add your height to measure bounce in centimetres (target 6 to 9 cm). Add treadmill speed too for vertical ratio (bounce ÷ step length, target 6 to 8%, steady runs only). Needs your shoulders in view. You can change the speed during the run.</p>
       <div id="intOpts" class="grid2" hidden>
         <label>Warm-up (min) <input type="number" id="optWarm" value="5" min="0" max="60" data-save></label>
         <label>Hard (min) <input type="number" id="optWork" value="3" min="0.5" max="30" step="0.5" data-save></label>
@@ -184,8 +187,8 @@ function syncUI() {
 }
 // thresholds are deliberately conservative: only cue what the camera can see reliably
 const TH = {
-  gentle: { drop: 10, cross: 0.6, arm: 0.6, bounce: 0.28, shin: 20, thigh: 20, back: -4, hunch: 22, gaze: 38, fade: 6 },
-  normal: { drop: 8, cross: 0.5, arm: 0.5, bounce: 0.24, shin: 16, thigh: 25, back: -2, hunch: 18, gaze: 32, fade: 4 }
+  gentle: { vr: 10, vo: 11, shuffle: 4.5, drop: 8, cross: 0.6, arm: 0.6, bounce: 0.28, shin: 20, thigh: 20, back: -4, hunch: 22, gaze: 38, fade: 6 },
+  normal: { vr: 9, vo: 10, shuffle: 5, drop: 6, cross: 0.5, arm: 0.5, bounce: 0.24, shin: 16, thigh: 25, back: -2, hunch: 18, gaze: 32, fade: 4 }
 };
 
 // ---------- voice: one cue at a time, never overlapping ----------
@@ -408,6 +411,24 @@ function periodicity(w, key, minP, maxP) {
   return { period: (best.L + d) * dt, r: best.v, amp };
 }
 
+// Vertical ratio (%) = vertical oscillation / step length x 100. Needs the runner's height (for centimetres)
+// and treadmill speed (step length = speed / cadence). Steady runs only, since interval speeds change.
+// Bounce is measured on the hips in torso lengths; shoulder-to-hip is about 29% of height. The landmark
+// smoothing softens the up-and-down a little, so that loss is added back for the frame rate and cadence.
+const speedKmh = () => opt('optSpeed') * (opt('optSpeedUnit') === 'mph' ? 1.609 : 1);
+function vertOsc(bounce, cad, w) {
+  const H = opt('optHeight');
+  if (H < 120 || H > 220 || !cad || w.length < 10) return null;
+  const dt = (w[w.length - 1].t - w[0].t) / (w.length - 1), a = 1 - Math.pow(0.4, Math.min(3, dt / 33));
+  const om = 2 * Math.PI * cad / 60 * dt / 1000, re = 1 - (1 - a) * Math.cos(om), im = (1 - a) * Math.sin(om);
+  const gain = Math.min(1, a / Math.hypot(re, im));
+  return bounce / gain * 0.29 * H; // cm
+}
+function vertRatio(vo, cad) {
+  const sp = speedKmh();
+  if (vo == null || sp < 3 || opt('optMode') !== 'steady') return null;
+  return vo / (sp * 100000 / 60 / cad) * 100;
+}
 function computeCadence(t) {
   const w = frames.filter(f => f.t >= t - 6000);
   const wf = w.filter(f => f.ankD != null), a = periodicity(w, 'hipY', 270, 520), b = wf.length > w.length * 0.8 ? periodicity(wf, 'ankD', 540, 1040) : null;
@@ -418,7 +439,7 @@ function computeCadence(t) {
   else if (a && a.r > 0.6) { cad = cA; conf = a.r > 0.75 ? 'high' : 'med'; }
   const bounce = a && share(w, f => f.upper) > 0.8 ? a.amp : null; // only trust bounce with a full-body scale
   const ok = cad && cad >= 130 && cad <= 230 && (bounce == null || bounce > 0.04);
-  cadSeries.push({ t, cad: ok ? cad : null, conf: ok ? conf : 'none', bounce: ok ? bounce : null, view });
+  cadSeries.push({ t, cad: ok ? cad : null, conf: ok ? conf : 'none', bounce: ok ? bounce : null, vo: null, vr: null, view }); { const c = cadSeries[cadSeries.length - 1]; if (ok && bounce != null) { c.vo = vertOsc(bounce, cad, w); c.vr = vertRatio(c.vo, cad); } }
   if (ok) {
     if (!isRunning) { isRunning = true; runningSince = t; nextSlot = Math.max(nextSlot, t + 20000); }
     if (!clockStarted && autoArmed && opt('optAuto') && running) startSession(t, true);
@@ -563,7 +584,14 @@ function assess(from, to, viewFilter) {
   const hc = C.filter(c => c.conf === 'high');
   if (hc.length >= 5) { const c = median(hc.map(c => c.cad)); out.cadence = { bad: c < target - 2, val: Math.round(c), sev: 1 + (target - c) / 8 }; }
   const bs = C.map(c => c.bounce).filter(b => b != null);
-  if (bs.length >= 5) { const b = median(bs); out.bounce = { bad: b > T.bounce, val: b, sev: 0.5 + (b - T.bounce) * 5 }; }
+  // one bounce reading, best available: vertical ratio (height + speed), else centimetres (height), else torso share
+  const vrs = C.map(c => c.vr).filter(b => b != null), vos = C.map(c => c.vo).filter(b => b != null);
+  const vo = vos.length >= 5 ? median(vos) : null;
+  if (vrs.length >= 5) { const r = median(vrs); out.bounce = { bad: r > T.vr, val: median(bs), vr: r, vo, sev: 0.5 + (r - T.vr) / 2 }; }
+  else if (vo != null) out.bounce = { bad: vo > T.vo, val: median(bs), vo, sev: 0.5 + (vo - T.vo) / 2 };
+  // very little bounce can mean a shuffling stride; not flagged above 11 km/h, where faster runners can be that smooth
+  if (vo != null && !(out.bounce && out.bounce.bad) && !(speedKmh() > 11)) out.shuffle = { bad: vo < T.shuffle, val: vo, sev: 0.5 };
+  else if (bs.length >= 5) { const b = median(bs); out.bounce = { bad: b > T.bounce, val: b, sev: 0.5 + (b - T.bounce) * 5 }; }
   const v = viewFilter || view;
   if (v === 'back') {
     const cr = W.filter(s => s.cross != null).map(s => s.cross);
@@ -592,6 +620,7 @@ function assess(from, to, viewFilter) {
 const CUE = {
   cadence: v => pick([`Cadence is ${v.val}. Quick, light feet, toward ${opt('optTarget')}.`, `You're at ${v.val} steps a minute. Shorten your stride a touch and let your feet turn over a little faster.`]),
   bounce: () => pick(['Run like the ground is hot. Quick, quiet feet.', 'Stay low and smooth. Let your energy go forward, not up.']),
+  shuffle: () => pick(['Add a little spring. Push the treadmill back under you.', 'Lift your feet a touch. Light and springy, not shuffling.']),
   cross: () => pick(["Let your feet land a little wider, as if you're running on two lines.", 'Keep each foot landing under its own hip.']),
   drop: () => pick(['Run quick and light, and keep your hips level.', 'Run tall through your hips. Gently squeeze your glutes as each foot lands.', 'Stay level through your hips. Think tall and light.', "Keep your pelvis level, like a full bowl of water you don't want to spill.", 'Quick, light steps. Let your glutes hold your hips steady.']),
   arm: () => pick(['Let your arms swing forward and back, not across your body.', 'Relax your shoulders and drive your elbows straight back.']),
@@ -604,6 +633,7 @@ const CUE = {
 const PRAISE = {
   cadence: v => `Lovely, cadence is up to ${v.val}. Keep that rhythm.`,
   bounce: () => "Much smoother. That's it.",
+  shuffle: () => 'Nice, a little more spring in your stride now.',
   cross: () => 'Nice, your feet are landing under your hips now.',
   drop: () => 'Great, your hips are looking much more level.',
   arm: () => 'Good, your arm swing is nice and straight now.',
@@ -705,7 +735,8 @@ const MISSED = {
   over: 'You reached out in front for a few steps. Land under your hips.',
   lean: 'Your posture slipped for a moment. Run tall.',
   gaze: 'Your head dropped for a moment. Eyes up.',
-  bounce: 'You got a little bouncy there. Quick, quiet feet.'
+  bounce: 'You got a little bouncy there. Quick, quiet feet.',
+  shuffle: 'Your stride got a little flat there. Add some spring.'
 };
 
 // ---------- live UI ----------
@@ -719,7 +750,7 @@ function fmt(k, v) {
   const T = TH[opt('optSens')];
   switch (k) {
     case 'cadence': return { txt: v.val, pct: (v.val - 130) / 60 * 100 };
-    case 'bounce': return { txt: Math.round(v.val * 100) + '%', pct: v.val / 0.35 * 100 };
+    case 'bounce': return v.vo != null && v.vr == null ? { txt: v.vo.toFixed(1) + ' cm', pct: v.vo / 14 * 100 } : v.vr != null ? { txt: 'VR ' + v.vr.toFixed(1) + '%', pct: v.vr / 12 * 100 } : { txt: Math.round(v.val * 100) + '%', pct: v.val / 0.35 * 100 };
     case 'drop': return { txt: v.val.toFixed(1) + '°', pct: v.val / 14 * 100 };
     case 'cross': case 'arm': return { txt: Math.round(v.val * 100) + '%', pct: v.val * 100 };
     case 'over': return { txt: Math.round(v.val) + '°', pct: v.val / 30 * 100 };
@@ -879,7 +910,7 @@ function stop() {
 }
 
 // ---------- report ----------
-const FOCUS = [[/cadence/i, 'a slightly quicker cadence'], [/bounced/, 'less bounce'], [/hips dipped/, 'level hips'], [/midline/, 'feet landing under your hips'], [/arms swung/, 'a straight arm swing'], [/out in front/, 'landing under your body'], [/knee drive/, 'a bit more knee drive'], [/leaned back|folded forward/, 'tall posture, leaning from the ankles'], [/head tended/, 'eyes up on the horizon'], [/crept up late/, 'keeping your hips level in the last third of the run']];
+const FOCUS = [[/cadence/i, 'a slightly quicker cadence'], [/bounced/, 'less bounce'], [/shuffl/, 'a little more spring'], [/hips dipped/, 'level hips'], [/midline/, 'feet landing under your hips'], [/arms swung/, 'a straight arm swing'], [/out in front/, 'landing under your body'], [/knee drive/, 'a bit more knee drive'], [/leaned back|folded forward/, 'tall posture, leaning from the ankles'], [/head tended/, 'eyes up on the horizon'], [/crept up late/, 'keeping your hips level in the last third of the run']];
 const focusOf = t => (FOCUS.find(([r]) => r.test(t)) || [0, 'the first item below'])[1];
 function runCadence(from) { const c = cadSeries.filter(c => c.t >= from && c.cad && c.conf !== 'none').map(c => c.cad); return c.length >= 5 ? Math.round(median(c)) : null; }
 function endRun() {
@@ -897,8 +928,10 @@ function endRun() {
   else work.push(`Cadence reached ${target}+ for ${atT}% of your running (typical ${avgCad}). Aim to bump it 5 to 8% with quick, light feet. Rehearse with the metronome on easy runs or short strides.`);
   const half = runStart + realDur / 2, c1 = C.filter(c => c.t < half).map(c => c.cad), c2 = C.filter(c => c.t >= half).map(c => c.cad);
   if (c1.length > 20 && c2.length > 20) { const d = median(c2) - median(c1); if (d < -4) work.push(`Cadence dropped by about ${Math.round(-d)} in the second half. That's a common fatigue sign. When you tire, drive your elbows back and let your legs follow. Late-run pickups or hill strides build this.`); else good.push('You held your cadence steady from start to finish.'); }
-  const bs = C.map(c => c.bounce).filter(b => b != null);
-  if (bs.length >= 10) { const b = median(bs); stats.push([Math.round(b * 100) + '%', 'bounce (up and down, % of torso)']); if (b > T.bounce) work.push('You bounced a bit more than ideal. Run like the ground is hot: quick, quiet feet. Rehearse with warm-up drills and a few late-run pickups.'); else good.push('Nice smooth running, with very little wasted bounce.'); }
+  const bs = C.map(c => c.bounce).filter(b => b != null), vrs = C.map(c => c.vr).filter(b => b != null), vos = C.map(c => c.vo).filter(b => b != null);
+  if (vos.length >= 10) { const v = median(vos); stats.push([v.toFixed(1) + ' cm', 'vertical oscillation (estimate, target 6 to 9 cm)']); if (!vrs.length || vrs.length < 10) { if (v > T.vo) work.push(`Your bounce was about ${v.toFixed(1)} cm, above the 6 to 9 cm target. Run like the ground is hot: quick, quiet feet.`); else if (v < T.shuffle && !(speedKmh() > 11)) work.push(`Your bounce was only about ${v.toFixed(1)} cm, which can mean a shuffling stride. Add a little spring and push the belt back under you.`); else good.push(`Bounce about ${v.toFixed(1)} cm, inside or close to the 6 to 9 cm target.`); } }
+  if (vrs.length >= 10) { const r = median(vrs); stats.push([r.toFixed(1) + '%', 'vertical ratio (estimate, target 6 to 8%)']); if (r > T.vr) work.push(`Your vertical ratio was about ${r.toFixed(1)}%, above the 6 to 8% target, so some energy went up instead of forward. Run like the ground is hot: quick, quiet feet, staying low and smooth.`); else if (r <= 8) good.push(`Vertical ratio about ${r.toFixed(1)}%, inside the 6 to 8% target. Efficient running.`); else good.push(`Vertical ratio about ${r.toFixed(1)}%, close to the 6 to 8% target.`); }
+  else if (bs.length >= 10 && vos.length < 10) { const b = median(bs); stats.push([Math.round(b * 100) + '%', 'bounce (up and down, % of torso)']); if (b > T.bounce) work.push('You bounced a bit more than ideal. Run like the ground is hot: quick, quiet feet. Rehearse with warm-up drills and a few late-run pickups.'); else good.push('Nice smooth running, with very little wasted bounce.'); }
   const S = steps.filter(s => s.running);
   const back = S.filter(s => s.view === 'back'), side = S.filter(s => s.view === 'side');
   if (back.length >= 20) {
@@ -943,7 +976,7 @@ function endRun() {
   const chart = lineChart(cp, target, 'target ' + target, Math.min(target - 15, ...cads) - 2, Math.max(target + 15, ...cads) + 2, '', 'Cadence over time')
     + (dropMin.length >= 3 ? `<h3 style="margin:12px 0 0">Hip drop by minute</h3>` + lineChart(dropMin, T.drop, 'cue above ' + T.drop + '°', 0, Math.max(T.drop + 4, ...dropMin.map(d => d.v)) + 1, '°', 'Hip drop by minute') : '');
   // cue summary: full list for short runs, counts for long ones
-  const NAMES = { cadence: 'Cadence', bounce: 'Bounce', cross: 'Feet crossing', drop: 'Hip drop', arm: 'Arm swing', over: 'Overstriding', knee: 'Knee drive', lean: 'Posture', gaze: 'Eyes up', fade: 'Late-run rhythm' };
+  const NAMES = { cadence: 'Cadence', bounce: 'Bounce', shuffle: 'Shuffling', cross: 'Feet crossing', drop: 'Hip drop', arm: 'Arm swing', over: 'Overstriding', knee: 'Knee drive', lean: 'Posture', gaze: 'Eyes up', fade: 'Late-run rhythm' };
   const tips = {}, praise = {};
   for (const c of cueLog) if (NAMES[c.key]) (c.cls === 'tip' ? tips : praise)[c.key] = ((c.cls === 'tip' ? tips : praise)[c.key] || 0) + 1;
   const cueSummary = Object.keys(NAMES).filter(k => tips[k] || praise[k]).map(k => `${NAMES[k]}: ${tips[k] || 0} tip${tips[k] === 1 ? '' : 's'}, ${praise[k] || 0} well done`);
