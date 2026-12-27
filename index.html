@@ -187,8 +187,8 @@ function syncUI() {
 }
 // thresholds are deliberately conservative: only cue what the camera can see reliably
 const TH = {
-  gentle: { vr: 10, vo: 11, shuffle: 4.5, drop: 8, cross: 0.6, arm: 0.6, bounce: 0.28, shin: 20, thigh: 20, back: -4, hunch: 22, gaze: 38, fade: 6 },
-  normal: { vr: 9, vo: 10, shuffle: 5, drop: 6, cross: 0.5, arm: 0.5, bounce: 0.24, shin: 16, thigh: 25, back: -2, hunch: 18, gaze: 32, fade: 4 }
+  gentle: { vr: 10, vo: 11, shuffle: 4.5, drop: 8, cross: 0.6, arm: 0.6, bounce: 0.28, shin: 13, ahead: 20, thigh: 20, back: -4, hunch: 22, gaze: 38, fade: 6 },
+  normal: { vr: 9, vo: 10, shuffle: 5, drop: 6, cross: 0.5, arm: 0.5, bounce: 0.24, shin: 10, ahead: 15, thigh: 25, back: -2, hunch: 18, gaze: 32, fade: 4 }
 };
 
 // ---------- voice: one cue at a time, never overlapping ----------
@@ -538,7 +538,9 @@ function contactMetrics(F, t, dir) {
   const Q = best.P; if (Q[S.a].v < 0.5 || Q[S.k].v < 0.5) return null;
   const shin = deg(Math.atan2((Q[S.a].x - Q[S.k].x) * dir, Q[S.a].y - Q[S.k].y));
   const foot = Q[S.he].v > 0.4 && Q[S.to].v > 0.4 ? deg(Math.atan2(-(Q[S.to].y - Q[S.he].y), (Q[S.to].x - Q[S.he].x) * dir)) : null;
-  return { shin, foot };
+  // how far the ankle lands ahead of the hip, in cm (height scale, or an average height of 168 cm if not entered)
+  const ahead = (Q[S.a].x - Q[S.h].x) * dir / (torsoE || 1) * 0.29 * (opt('optHeight') >= 120 ? opt('optHeight') : 168);
+  return { shin, foot, ahead };
 }
 function accumulate(P, near, dir) {
   if (view === 'back') {
@@ -562,7 +564,7 @@ function finalizeStep(t, d) {
     if (acc.arm < 99) s.arm = acc.arm;
   } else if (acc.view === 'side') {
     if (acc.thigh > -99) s.thigh = acc.thigh;
-    if (acc.contact) { s.shin = acc.contact.shin; if (acc.contact.foot != null) s.foot = acc.contact.foot; }
+    if (acc.contact) { s.shin = acc.contact.shin; s.ahead = acc.contact.ahead; if (acc.contact.foot != null) s.foot = acc.contact.foot; }
   }
   steps.push(s);
 }
@@ -602,7 +604,9 @@ function assess(from, to, viewFilter) {
     if (am.length >= 10) { const f = share(am, x => x < -0.15); out.arm = { bad: f > T.arm, val: f, sev: f * 0.8 }; }
   } else if (v === 'side') {
     const sh = W.filter(s => s.shin != null).map(s => s.shin);
-    if (sh.length >= 6) { const m = median(sh); out.over = { bad: m > T.shin, val: m, sev: 0.6 + (m - T.shin) / 8 }; }
+    // overstriding needs both: the shin tilted forward at landing and the foot landing well ahead of the hip
+    const ah = W.filter(s => s.shin != null && s.ahead != null).map(s => s.ahead), a = ah.length >= 6 ? median(ah) : null;
+    if (sh.length >= 6) { const m = median(sh); out.over = { bad: m > T.shin && (a == null || a > T.ahead), val: m, ahead: a, sev: 0.6 + (m - T.shin) / 8 }; }
     const th = W.filter(s => s.thigh != null).map(s => s.thigh);
     if (th.length >= 6) { const m = median(th); out.knee = { bad: m < T.thigh, val: m, sev: 0.4 + (T.thigh - m) / 10 }; }
     const ln = leanBuf.filter(l => l.t >= from && l.t <= to).map(l => l.v);
@@ -953,7 +957,9 @@ function endRun() {
   }
   if (side.length >= 20) {
     const sh = side.filter(s => s.shin != null).map(s => s.shin), th = side.filter(s => s.thigh != null).map(s => s.thigh), ft = side.filter(s => s.foot != null).map(s => s.foot);
-    if (sh.length >= 10) { const m = median(sh); stats.push([Math.round(m) + '°', 'shin angle at landing']); (m > T.shin ? work : good).push(m > T.shin ? `Your foot tended to land out in front (shin about ${Math.round(m)}° forward). Land under your hips. Bumping cadence 5 to 8% usually fixes this on its own. Rehearse with the metronome on easy runs or short strides.` : 'You landed close to underneath your body. Lovely.'); }
+    const ahs = side.filter(s => s.shin != null && s.ahead != null).map(s => s.ahead), ahM = ahs.length >= 10 ? median(ahs) : null;
+    if (ahM != null) stats.push([Math.round(ahM) + ' cm', 'foot lands ahead of hip (estimate, ideal 15 cm or less)']);
+    if (sh.length >= 10) { const m = median(sh), os = m > T.shin && (ahM == null || ahM > T.ahead); stats.push([Math.round(m) + '°', 'shin angle at landing (ideal 0 to 5°)']); (os ? work : good).push(os ? `Your foot tended to land out in front (shin about ${Math.round(m)}° forward). Land under your hips. Bumping cadence 5 to 8% usually fixes this on its own. Rehearse with the metronome on easy runs or short strides.` : 'You landed close to underneath your body. Lovely.'); }
     if (th.length >= 10) { const m = median(th); stats.push([Math.round(m) + '°', 'knee drive (thigh angle)']); (m < T.thigh ? work : good).push(m < T.thigh ? 'Your knee drive was on the low side. Light A-skips or high knees in your warm-up can help.' : 'Good knee drive.'); }
     if (ft.length >= 10) { const h = share(ft, x => x > 10), f = share(ft, x => x < -3), mf = 1 - h - f; const type = h >= mf && h >= f ? 'heel' : f > mf ? 'forefoot' : 'midfoot'; stats.push([type, 'foot strike (estimate)']); good.push(`Foot strike looked mostly ${type} (estimate: ${Math.round(h * 100)}% heel, ${Math.round(mf * 100)}% midfoot, ${Math.round(f * 100)}% forefoot). Any strike is fine when the foot lands under you.`); }
     const ln = leanAll; if (ln.length >= 60) { const m = median(ln); (m < T.back || m > T.hunch ? work : good).push(m < T.back ? 'You leaned back a little. Run tall with a slight forward lean from the ankles. Practise on easy days.' : m > T.hunch ? 'You folded forward at the waist a bit. Lean from the ankles, not the waist, with your chest toward the horizon. Practise on easy days and add trunk endurance work (planks, bird dogs).' : 'Tall, relaxed posture.'); }
