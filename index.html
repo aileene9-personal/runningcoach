@@ -338,7 +338,7 @@ let frames = [], steps = [], cadSeries = [], leanBuf = [], gazeBuf = [], leanAll
 let lastSmT = 0, sessionRan = false, upper = true, legsOnlySince = 0, legsOnlySaid = false;
 let stance = null, stepStart = 0, acc = null, lastFrameT = 0, lastCadT = 0, lostSince = 0, trackPct = 0;
 let isRunning = false, runningSince = 0, notRunningSaid = false, lastPriority = 0, nextSlot = 0;
-const lastCued = {}, pendingPraise = {}, cueCount = {}; let lastPositive = 0, lastFocusPraise = 0, lastDetect = 0;
+const lastCued = {}, pendingPraise = {}, cueCount = {}; let lastPositive = 0, lastFocusPraise = 0, lastDetect = 0, lastStrikeT = 0, lastStrikeType = '';
 let generalCount = 0;
 const REMIND = [
   'Breathe low and easy. Let your shoulders drop.',
@@ -374,7 +374,7 @@ function resetTracking() {
 // run-session state: reset each time a run starts
 function resetRun() {
   sessionRan = false; steps = []; cadSeries = cadSeries.slice(-8); leanAll = []; gazeAll = []; notRunningSaid = false; lastPositive = 0; legsOnlySaid = false;
-  for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k]; for (const k in cueCount) delete cueCount[k]; for (const o of [formHist, faultStart, missed, lastBad]) for (const k in o) delete o[k]; lastA = {}; lastEvalT = 0; lastFocusPraise = 0; generalCount = 0;
+  for (const k in lastCued) delete lastCued[k]; for (const k in pendingPraise) delete pendingPraise[k]; for (const k in cueCount) delete cueCount[k]; for (const o of [formHist, faultStart, missed, lastBad]) for (const k in o) delete o[k]; lastA = {}; lastEvalT = 0; lastFocusPraise = 0; lastStrikeT = 0; lastStrikeType = ''; generalCount = 0;
   cueLog.length = 0; renderCues(); quietUntil = 0; phaseIdx = -1; warned = -1; lastTimeCheck = 0; buildPhases();
   $('report').hidden = true;
 }
@@ -547,6 +547,14 @@ function finalizeStep(t, d) {
 }
 
 // ---------- evaluation ----------
+// share of landings that are heel (foot angle > 10 deg toes up), forefoot (< -3) or midfoot, from the side
+function strikeType(from, to) {
+  const ft = steps.filter(s => s.t >= from && s.t <= to && s.running && s.view === 'side' && s.foot != null && typeof s.foot === 'number').map(s => s.foot);
+  if (ft.length < 15) return null;
+  const h = share(ft, x => x > 10), f = share(ft, x => x < -3), m = 1 - h - f;
+  const type = h >= m && h >= f ? 'heel' : f > m ? 'forefoot' : 'midfoot';
+  return { type, share: Math.max(h, m, f) };
+}
 function assess(from, to, viewFilter) {
   const T = TH[opt('optSens')], target = opt('optTarget');
   const W = steps.filter(s => s.t >= from && s.t <= to && s.running);
@@ -589,7 +597,7 @@ const CUE = {
   arm: () => pick(['Let your arms swing forward and back, not across your body.', 'Relax your shoulders and drive your elbows straight back.']),
   fade: () => pick(['Drive your elbows back and let your legs follow. Relax your shoulders.', 'Feeling it? Quick, light feet. Elbows back, shoulders loose.']),
   gaze: () => pick(['Eyes up. Pick a point on the horizon.', 'Lift your gaze and let your neck relax.']),
-  over: () => pick(['Land under your hips. Quick, light feet.', 'Shorten your reach a little and land under your body.']),
+  over: () => { const st = strikeType(clock() - 15000, clock()); return st && st.type === 'heel' ? pick(['Your heel is landing out in front. Shorten your stride so your foot lands under your hips.', 'Reaching out onto your heel. Quick, short steps and land under your body.']) : pick(['Land under your hips. Quick, light feet.', 'Shorten your reach a little and land under your body.']); },
   knee: () => pick(['Bring your knees forward a little more. Light and springy.', 'Think knees forward, with a little more lift.']),
   lean: v => v.back ? 'Lean slightly forward from your ankles, staying tall.' : pick(['Lean from the ankles, not the waist. Chest toward the horizon.', 'Run tall. Chest toward the horizon.'])
 };
@@ -656,7 +664,21 @@ function coachTick(t) {
   // 4) your focus is looking good: say so now and then
   const recentBad = Object.values(formHist).some(h => h.slice(-10).some(Boolean));
   if (focus && A[focus] && isGood(focus, 10) && t - lastFocusPraise > 70000) { lastFocusPraise = t; lastPositive = t; spoke(pick(FOCUS_OK[focus] || ['Looking good.']), { cls: 'good', key: focus }); return; }
-  // 5) otherwise an encouraging check-in or reminder
+  // 5) foot strike: side view only, said only when one type clearly dominates (60%+ of 15+ landings in 20 s).
+  //    Every 5 minutes, or sooner if it changes. Any strike is fine when the foot lands under you,
+  //    so this is information, and it is only corrective when a heel strike comes with overstriding (the "over" cue)
+  if (view === 'side' && t - lastStrikeT > 60000) {
+    const st = strikeType(t - 20000, t);
+    if (st && st.share >= 0.6 && (t - lastStrikeT > 300000 || st.type !== lastStrikeType)) {
+      lastStrikeT = t; lastStrikeType = st.type;
+      const under = A.over && !A.over.bad;
+      const txt = st.type === 'heel'
+        ? (under ? 'Foot strike looks mostly heel, and your feet are landing under you. That works fine.' : 'Foot strike looks mostly heel right now.')
+        : `Foot strike looks mostly ${st.type}${under ? ', landing right under you. Nice.' : '.'}`;
+      spoke(txt, { cls: 'info', key: 'strike' }); return;
+    }
+  }
+  // 6) otherwise an encouraging check-in or reminder
   // a fault is still around but was cued recently: no praise, just a calm, neutral reminder
   if (faults.length || recentBad) {
     if (t - lastFix >= gap) { const el = elapsed(t); spoke(pick(el > 20 * 60000 ? REMIND_LATE : REMIND), { cls: 'info', key: 'general' }); }
@@ -726,7 +748,7 @@ function updateMeters(t) {
 }
 const CHECKS = {
   back: ['Cadence (steps per minute)', 'Bounce (how much you move up and down)', 'Hip drop: hips staying level as each foot lands', 'Feet crossing the midline', 'Arms swinging across your body'],
-  side: ['Cadence (steps per minute)', 'Bounce (how much you move up and down)', 'Landing reach: foot landing far out in front (overstriding)', 'Knee drive', 'Posture: leaning back, or folding at the waist', 'Gaze: head dropping to look down', 'Foot strike type (heel, midfoot, forefoot): shown in the report only, since it is an estimate'],
+  side: ['Cadence (steps per minute)', 'Bounce (how much you move up and down)', 'Landing reach: foot landing far out in front (overstriding)', 'Knee drive', 'Posture: leaning back, or folding at the waist', 'Gaze: head dropping to look down', 'Foot strike type (heel, midfoot, forefoot): said every few minutes, only when one type clearly dominates. Any strike is fine when the foot lands under you'],
   angled: ['Cadence and bounce only. Move the camera directly behind or beside you for form cues.']
 };
 const SKIPPED = { back: 'Foot strike, knee drive and posture are not coached from behind because the camera cannot see them reliably. Film from the side for those.', side: 'Hip drop, feet crossing and arm swing are not coached from the side. Film from behind for those.', angled: '' };
