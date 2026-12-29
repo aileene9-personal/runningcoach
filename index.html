@@ -743,13 +743,14 @@ function coachTick(t) {
   const faults = Object.keys(formHist).filter(k => lastBad[k] && isFault(k)).sort((a, b) => (b === focus) - (a === focus) || (b === 'cadence') - (a === 'cadence') || lastBad[b].sev - lastBad[a].sev);
   const lastFix = Math.max(0, ...Object.values(lastCued));
   if (t - lastFix >= Math.max(12000, gap / 2)) for (const k of faults) if (t - (lastCued[k] || -1e9) > every(k)) { lastCued[k] = t; cueCount[k] = (cueCount[k] || 0) + 1; pendingPraise[k] = true; delete missed[k]; spoke(CUE[k](lastBad[k]), { cls: 'tip', key: k }); return; }
-  // everything below waits for the next check-in
-  if (t < nextSlot) return;
-  // 3) a slip in the last 30 s that came and went before it could be cued
+  // 3) a slip that came and went before it could be cued: mentioned as soon as the coach is free, with the
+  //    same spacing as fault cues, and dropped if that hasn't happened within 30 s
   for (const k of Object.keys(missed)) {
     if (t - missed[k] > 30000) { delete missed[k]; continue; }
-    if (MISSED[k] && t - (lastCued[k] || -1e9) > every(k)) { delete missed[k]; lastCued[k] = t; spoke(MISSED[k], { cls: 'tip', key: k }); return; }
+    if (MISSED[k] && t - lastFix >= Math.max(12000, gap / 2) && t - (lastCued[k] || -1e9) > every(k)) { delete missed[k]; lastCued[k] = t; spoke(MISSED[k], { cls: 'tip', key: k }); return; }
   }
+  // everything below waits for the next check-in
+  if (t < nextSlot) return;
   // 4) your focus is looking good: say so now and then
   const recentBad = Object.values(formHist).some(h => h.slice(-10).includes(1));
   if (focus && A[focus] && isGood(focus, 10) && t - lastFocusPraise > 70000) { lastFocusPraise = t; lastPositive = t; spoke(pick(FOCUS_OK[focus] || ['Looking good.']), { cls: 'good', key: focus }); return; }
